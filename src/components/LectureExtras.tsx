@@ -15,6 +15,10 @@ import { IS_IOS } from "../lib/platform";
 import { useData } from "../lib/store";
 import { parsePlans, schedule, todayKey } from "../lib/studyPlan";
 import { LectureEditor } from "./LectureEditor";
+import { MensaHint } from "./MensaCard";
+import { SlotPicker } from "./TimeBlocks";
+import { parseBlocks } from "../core/timeBlocks";
+import type { DragSource } from "../lib/blockDrag";
 import { Button, Modal, cx, inputClass } from "./ui";
 
 const chip = "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition hover:bg-slate-900/5 dark:hover:bg-white/10";
@@ -198,11 +202,16 @@ export function RoomButton({ room, children }: { room: string; children: ReactNo
   );
 }
 
+/** Campus of the last on-site lecture before a gap. */
+const campusBefore = (day: LectureView[], ts: number) => roomInfo([...day].reverse().find((l) => l.endTs <= ts && !l.effectiveCancelled)?.effectiveRoom ?? "").campus;
+
 /** A6 + A7: campus change warnings (VBB travel time) and free gaps with study/task suggestions. */
 export function DayHints({ day }: { day: LectureView[] }) {
   const { settings, tasks } = useData();
   const changes = useMemo(() => campusChanges(day), [day]);
   const gaps = useMemo(() => freeGaps(day), [day]);
+  const [pick, setPick] = useState<DragSource | null>(null);
+  const blocks = useMemo(() => parseBlocks(settings.time_blocks), [settings.time_blocks]);
   const [travel, setTravel] = useState<Record<string, number | null>>({});
   useEffect(() => {
     let alive = true;
@@ -215,7 +224,7 @@ export function DayHints({ day }: { day: LectureView[] }) {
     };
   }, [changes]);
   const dayKey = day[0] ? todayKey(new Date(day[0].startTs * 1000)) : "";
-  const sessions = useMemo(() => parsePlans(settings.study_plans).flatMap((p) => schedule(p, todayKey()).days.filter((d) => d.date === dayKey).flatMap((d) => d.sessions.map((s) => ({ ...s, plan: p.title })))), [settings.study_plans, dayKey]);
+  const sessions = useMemo(() => parsePlans(settings.study_plans).flatMap((p) => schedule(p, todayKey()).days.filter((d) => d.date === dayKey).flatMap((d) => d.sessions.map((s) => ({ ...s, plan: p.title, planId: p.id })))), [settings.study_plans, dayKey]);
   const dueTasks = useMemo(() => {
     const t0 = day[0]?.startTs ?? 0;
     return tasks.filter((t) => !t.submitted && t.dueTs != null && t.dueTs > t0 && t.dueTs < t0 + 7 * 86_400).sort((a, b) => (a.dueTs ?? 0) - (b.dueTs ?? 0)).slice(0, 2);
@@ -223,6 +232,7 @@ export function DayHints({ day }: { day: LectureView[] }) {
   if (!changes.length && !gaps.length) return null;
   return (
     <div className="mb-2 space-y-1.5">
+      <SlotPicker session={pick} fromDay={dayKey} onClose={() => setPick(null)} />
       {changes.map((c) => {
         const t = travel[`${c.from.uid}>${c.to.uid}`] ?? (c.a === c.b ? 0 : 45);
         const tight = c.gapMin < t;
@@ -237,13 +247,18 @@ export function DayHints({ day }: { day: LectureView[] }) {
         );
       })}
       {gaps.map((g) => (
-        <div key={g.from} className="rounded-xl bg-emerald-600/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+        <div key={g.from} data-slot-from={g.from} data-slot-to={g.to} className="rounded-xl bg-emerald-600/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
           <div className="flex items-center gap-2 font-semibold">
             <Coffee className="h-4 w-4" /> Freistunde {fmtTime(g.from)}–{fmtTime(g.to)} ({Math.round((g.to - g.from) / 60)} min)
           </div>
           <div className="mt-1 flex flex-wrap gap-1.5">
+            {blocks.filter((b) => b.startTs < g.to && b.endTs > g.from).map((b) => (
+              <span key={b.id} className="rounded-full bg-emerald-700 px-2.5 py-1 text-white">
+                <Lock className="mr-1 inline h-3 w-3" /> {fmtTime(b.startTs)} {b.title}
+              </span>
+            ))}
             {sessions.slice(0, 2).map((s, i) => (
-              <button key={i} className="rounded-full bg-white/60 px-2.5 py-1 dark:bg-white/10" onClick={() => goTo("study")}>
+              <button key={i} className="rounded-full bg-white/60 px-2.5 py-1 dark:bg-white/10" onClick={() => setPick({ key: `${g.from}:${i}`, planId: s.planId, topicId: s.topicId, title: s.title, plan: s.plan, seconds: s.hours * 3600 })} title="In freie Zeit einplanen">
                 <BookOpen className="mr-1 inline h-3 w-3" /> {s.title} · {s.hours} h
               </button>
             ))}
@@ -252,6 +267,7 @@ export function DayHints({ day }: { day: LectureView[] }) {
                 <CalendarClock className="mr-1 inline h-3 w-3" /> {t.name} · fällig {fmtShortDate(t.dueTs!)}
               </button>
             ))}
+            <MensaHint from={g.from} to={g.to} campus={campusBefore(day, g.from)} chip="rounded-full bg-white/60 px-2.5 py-1 dark:bg-white/10" />
             {!sessions.length && !dueTasks.length && <span>Nichts fällig – Zeit für eine Pause.</span>}
           </div>
         </div>

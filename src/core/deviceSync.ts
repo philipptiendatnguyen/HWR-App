@@ -55,6 +55,16 @@ export const SYNC_KEYS = [
   "print_email",
   "printer_locations",
   "study_log",
+  "accent",
+  "font_scale",
+  "mensa_prefs",
+  "digest",
+  "resume_pdf",
+  "resume_course",
+  "resume_draft",
+  "resume_timer",
+  "time_blocks",
+  "name_schemes",
 ] as const;
 const SYNC_KEY_SET = new Set<string>(SYNC_KEYS);
 

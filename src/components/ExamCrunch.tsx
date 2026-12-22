@@ -41,7 +41,7 @@ export default function ExamCrunch() {
       </SectionTitle>
       <div className="flex flex-wrap gap-2 text-sm">
         <Badge tone="slate">Probeklausuren {rate === null ? "–" : `${Math.round(rate * 100)} %`}</Badge>
-        <Badge tone={need === null ? "slate" : need < 1 ? "red" : need < 2.5 ? "amber" : "green"}>
+        <Badge className="private" tone={need === null ? "slate" : need < 1 ? "red" : need < 2.5 ? "amber" : "green"}>
           Für Ziel {target.toFixed(1).replace(".", ",")}: Ø {need === null ? "–" : Math.max(1, need).toFixed(1).replace(".", ",")} nötig{need !== null && need < 1 ? " (nicht erreichbar)" : ""}
         </Badge>
         <label className="flex items-center gap-1 whitespace-nowrap text-xs text-slate-400">

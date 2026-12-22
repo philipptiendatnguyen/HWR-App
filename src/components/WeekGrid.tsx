@@ -1,7 +1,11 @@
-import { MapPin, MonitorPlay } from "lucide-react";
+import { Lock, MapPin, MonitorPlay, TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
 import { dateDayKey, dayKey, fmtTime, minutesOfDay } from "../lib/format";
+import { conflictOf, firstFit, fitBlock, freeSlots, type TimeBlock } from "../core/timeBlocks";
 import type { LectureView } from "../core/types";
+import { berlinTs } from "../core/util";
+import { dragProps, useBlockDrag, type DragSource, type DropTarget } from "../lib/blockDrag";
+import { asSource } from "./TimeBlocks";
 import { cx } from "./ui";
 
 const HOUR_PX = 60;
@@ -72,13 +76,20 @@ export default function WeekGrid({
   byDay,
   now,
   onSelect,
+  blocks,
+  onBlock,
+  onDrop,
 }: {
   /** Monday … Friday (local noon dates). */
   days: Date[];
   byDay: Map<string, LectureView[]>;
   now: number;
   onSelect: (l: LectureView) => void;
+  blocks: TimeBlock[];
+  onBlock: (b: TimeBlock) => void;
+  onDrop: (s: DragSource, t: DropTarget) => void;
 }) {
+  const drag = useBlockDrag();
   const todayKey = dayKey(now);
 
   const { fromH, toH } = useMemo(() => {
@@ -142,11 +153,53 @@ export default function WeekGrid({
           const key = dateDayKey(d);
           const isToday = key === todayKey;
           const placed = layoutDay(byDay.get(key) ?? [], fromMin, toMin);
+          const box = (a: number, b: number) => ({ top: ((minutesOfDay(a) - fromMin) / 60) * HOUR_PX, height: ((b - a) / 3600) * HOUR_PX - 2 });
+          const t = drag?.target && dayKey(drag.target.ts) === key ? drag.target : null;
+          const slots = drag ? freeSlots(key, byDay.get(key) ?? [], blocks, now, drag.source.block?.id) : [];
+          const preview = t && drag ? (t.until ? firstFit(slots, t.ts, t.until, drag.source.seconds) : fitBlock(slots, t.ts, drag.source.seconds)) : null;
           return (
-            <div key={key} className={cx("relative border-l border-slate-900/5 dark:border-white/10", isToday && "bg-blue-600/[0.04]")} style={{ height: bodyHeight }}>
+            <div key={key} data-grid-from={(berlinTs(key, 0, 0) ?? 0) + fromMin * 60} data-grid-px={HOUR_PX / 60} className={cx("relative border-l border-slate-900/5 dark:border-white/10", isToday && "bg-blue-600/[0.04]")} style={{ height: bodyHeight }}>
               {hours.map((h) => (
                 <div key={h} className="absolute inset-x-0 border-t border-slate-900/5 dark:border-white/5" style={{ top: (h - fromH) * HOUR_PX }} />
               ))}
+              {slots.map((s) => (
+                <div key={s.from} className="pointer-events-none absolute inset-x-0.5 rounded-lg bg-emerald-600/10 outline-1 outline-dashed outline-emerald-600/40" style={box(s.from, s.to)} />
+              ))}
+              {preview && (
+                <div className="pointer-events-none absolute inset-x-0.5 z-20 rounded-lg bg-emerald-700 px-1.5 py-1 text-[11px] font-semibold tabular-nums text-white" style={box(preview.from, preview.to)}>
+                  {fmtTime(preview.from)}–{fmtTime(preview.to)}
+                </div>
+              )}
+              {blocks
+                .filter((b) => dayKey(b.startTs) === key)
+                .map((b) => {
+                  const clash = conflictOf(b, byDay.get(key) ?? []);
+                  return (
+                    <button
+                      key={b.id}
+                      {...dragProps(asSource(b), onDrop)}
+                      onClick={() => onBlock(b)}
+                      title={`${b.title}\n${fmtTime(b.startTs)}–${fmtTime(b.endTs)}${clash ? `\nKollidiert mit ${clash.title}` : ""}`}
+                      className={cx(
+                        "absolute inset-x-0.5 select-none overflow-hidden rounded-lg border-l-[3px] px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm",
+                        clash ? "z-10 border-red-500 bg-red-500/20 text-red-950 dark:text-red-100" : "border-emerald-600 bg-emerald-600/15 text-emerald-950 dark:text-emerald-50",
+                        drag?.source.block?.id === b.id && "opacity-40",
+                        now >= b.endTs && "opacity-55",
+                      )}
+                      style={{ ...box(b.startTs, b.endTs), cursor: "grab" }}
+                    >
+                      <div className="flex items-center gap-1 font-semibold">
+                        {clash ? <TriangleAlert className="h-3 w-3 shrink-0" /> : <Lock className="h-3 w-3 shrink-0" />}
+                        <span className="truncate">{b.title}</span>
+                      </div>
+                      {b.endTs - b.startTs >= 45 * 60 && (
+                        <div className="tabular-nums opacity-75">
+                          {fmtTime(b.startTs)}–{fmtTime(b.endTs)}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
               {placed.map(({ lecture: l, top, height, lane, lanes }) => {
                 const running = now >= l.startTs && now < l.endTs && !l.effectiveCancelled;
                 const past = now >= l.endTs;

@@ -27,7 +27,7 @@ export default function GradeCalculator({ tables }: { tables: SamTable[] }) {
       </div>
       <div className="flex flex-wrap items-end gap-6">
         <div>
-          <div className="text-3xl font-bold tabular-nums">{s.average != null ? fmt(s.average) : "–"}</div>
+          <div className="private text-3xl font-bold tabular-nums">{s.average != null ? fmt(s.average) : "–"}</div>
           <div className="text-xs text-slate-500">Schnitt (nach ECTS gewichtet, {s.gradedEcts} ECTS benotet)</div>
         </div>
         <div className="min-w-48 flex-1">
@@ -55,6 +55,7 @@ export default function GradeCalculator({ tables }: { tables: SamTable[] }) {
         benoteten ECTS →
         <b
           className={cx(
+            "private",
             need == null ? "" : need < 1 ? "text-red-600" : need > 4 ? "text-green-600" : "text-blue-700 dark:text-blue-300",
           )}
         >

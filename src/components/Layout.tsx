@@ -23,6 +23,7 @@ import { fmtRelative } from "../lib/format";
 import { useCompactLayout, useNow } from "../lib/platform";
 import { useData } from "../lib/store";
 import ChangesSheet from "./ChangesSheet";
+import StatusPill from "./StatusPill";
 import UpdateBanner from "./UpdateBanner";
 import { cx, useSheetDrag } from "./ui";
 
@@ -167,9 +168,10 @@ export default function Layout({
     return (
       <div className="app-bg flex h-full flex-col" {...edgeBack}>
         <header className="glass-strong pt-safe pl-safe pr-safe sticky top-0 z-30 border-b border-slate-900/5 dark:border-white/5">
-          <div className="flex h-12 items-center justify-between px-4">
-            <h1 className="text-lg font-semibold tracking-tight">{current?.label}</h1>
-            <div className="flex items-center gap-1">
+          <div className="flex h-12 items-center justify-between gap-2 px-4">
+            <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">{current?.label}</h1>
+            <div className="flex min-w-0 shrink-0 items-center gap-1">
+              <StatusPill />
               <SyncButton compact />
               <button
                 onClick={() => onNavigate("settings")}
@@ -294,7 +296,10 @@ export default function Layout({
       </aside>
       <main ref={mainRef} onScroll={keepLeft} className="scroll-area min-w-0 flex-1 overflow-x-hidden px-6 py-6 lg:px-10">
         <div className="mx-auto max-w-5xl">
-          <h1 className="mb-5 text-2xl font-semibold tracking-tight">{current?.label}</h1>
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight">{current?.label}</h1>
+            <StatusPill />
+          </div>
           <UpdateBanner />
           {children}
           <DevCredit />

@@ -1,6 +1,6 @@
-import { Building2, Clock, DoorOpen, Loader2, MapPin, Navigation, Printer, RefreshCw, RotateCcw, Search, Trees, ZoomIn, ZoomOut } from "lucide-react";
+import { Accessibility, ArrowLeftRight, Building2, Clock, DoorOpen, Footprints, Loader2, MapPin, Navigation, Navigation2, Printer, Radar, RefreshCw, Search, Trees, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CAMPUSES, mapsLinks, type CampusId } from "../core/campus";
+import { CAMPUSES, mapsLinks, roomInfo, type CampusId } from "../core/campus";
 import { hm } from "../core/lectureEdits";
 import type { RoomSlot } from "../core/samWatch";
 import type { LectureView } from "../core/types";
@@ -14,8 +14,12 @@ import {
   type Room3D,
   type RoomStatus,
 } from "../lib/campus3d";
+import { campusRoute, GEO, PLACES } from "../lib/campusRoute";
+import type { CampusScene } from "../lib/campusScene";
+import { fmtDateTime } from "../lib/format";
 import { openUrl } from "../lib/open";
-import { IS_IOS, useNow } from "../lib/platform";
+import { IS_IOS, reducedMotion, useNow, useThemeKey } from "../lib/platform";
+import { useData } from "../lib/store";
 import { Badge, Button, Card, Segmented, cx, inputClass } from "./ui";
 
 type Selection =
@@ -23,14 +27,6 @@ type Selection =
   | { kind: "building"; id: string }
   | { kind: "courtyard"; id: string }
   | null;
-
-interface HitTarget {
-  kind: "room" | "building" | "courtyard";
-  id: string;
-  label: string;
-  sublabel: string;
-  poly: Array<[number, number]>;
-}
 
 const WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa"] as const;
 
@@ -43,30 +39,12 @@ const STATUS_META: Record<RoomStatus, { label: string; tone: "green" | "amber" |
   unknown: { label: "Keine VVZ-Daten", tone: "slate", fill: "#64748b", top: "#94a3b8" },
 };
 
-function shadeHex(hex: string, factor: number): string {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * factor)));
-  const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
-  const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
-  return `rgb(${r},${g},${b})`;
-}
-
-function pointInPoly(px: number, py: number, poly: Array<[number, number]>): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
-    if (intersect) inside = !inside;
-  }
-  return inside;
-}
-
 interface CampusMap3DProps {
   campus: CampusId;
   onCampusChange: (c: CampusId) => void;
   slots: RoomSlot[];
   lectures: LectureView[];
+  /** Time of the loaded S.A.M. course directory; without it nothing counts as "free". */
   cacheTs: number | null;
   busy: boolean;
   onLoadVvz: () => void;
@@ -95,36 +73,34 @@ export default function CampusMap3D({
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
 
-  // Camera state
-  const [yaw, setYaw] = useState(-0.58);
-  const [pitch, setPitch] = useState(0.66);
-  const [zoom, setZoom] = useState(1);
-  const [hover, setHover] = useState<{ x: number; y: number; label: string; sublabel: string } | null>(null);
+  const { settings } = useData();
+  const themeKey = useThemeKey();
+  const [hover, setHover] = useState<{ x: number; y: number; kind: "room" | "building" | "courtyard"; id: string } | null>(null);
+  const [radar, setRadar] = useState(false);
+  const [routing, setRouting] = useState(false);
+  const [from, setFrom] = useState("s:u5");
+  const [to, setTo] = useState("h:6B");
+  const [stepFree, setStepFree] = useState(false);
+  const [sceneError, setSceneError] = useState<string | null>(null);
+  const [ready, setReady] = useState(0);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const hitsRef = useRef<HitTarget[]>([]);
-  const dragRef = useRef<{ active: boolean; x: number; y: number; yaw: number; pitch: number; moved: boolean }>({
-    active: false,
-    x: 0,
-    y: 0,
-    yaw: -0.58,
-    pitch: 0.66,
-    moved: false,
-  });
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const needleRef = useRef<HTMLSpanElement | null>(null);
+  const sceneRef = useRef<CampusScene | null>(null);
 
   const activeWeekday = useLiveTime ? liveWeekday : customWeekday;
   const activeMinute = useLiveTime ? liveMinute : customMinute;
 
   const state = useMemo(
-    () => computeCampusState(campus, slots, lectures, activeWeekday, activeMinute),
-    [campus, slots, lectures, activeWeekday, activeMinute],
+    () => computeCampusState(campus, slots, lectures, activeWeekday, activeMinute, !!cacheTs),
+    [campus, slots, lectures, activeWeekday, activeMinute, cacheTs],
   );
 
   // Reset floor/selection when switching campus.
   useEffect(() => {
     setSelectedFloor("all");
     setSelection(null);
+    setRouting(false);
   }, [campus]);
 
   // Focus room passed from "Freie Räume" list.
@@ -176,361 +152,54 @@ export default function CampusMap3D({
     return results.slice(0, 8);
   }, [query, state]);
 
-  // Draw 3D campus scene on canvas.
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-
-    const render = () => {
-      const rect = wrap.getBoundingClientRect();
-      const width = Math.max(300, Math.round(rect.width));
-      const height = Math.max(320, Math.round(rect.height));
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-        canvas.width = Math.round(width * dpr);
-        canvas.height = Math.round(height * dpr);
-      }
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const dark = document.documentElement.classList.contains("dark");
-      ctx.clearRect(0, 0, width, height);
-
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-      if (dark) {
-        bgGrad.addColorStop(0, "#0f172a");
-        bgGrad.addColorStop(1, "#090d16");
-      } else {
-        bgGrad.addColorStop(0, "#eef2ff");
-        bgGrad.addColorStop(1, "#e2e8f0");
-      }
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
-
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const cosP = Math.cos(pitch);
-      const sinP = Math.sin(pitch);
-      const baseScale = Math.min(width / 32, height / 22) * zoom;
-      const cx = width / 2;
-      const cy = height * 0.56;
-      const camDist = 52;
-
-      const project = (wx: number, wy: number, wz: number): { x: number; y: number; depth: number } => {
-        const x1 = wx * cosY - wz * sinY;
-        const z1 = wx * sinY + wz * cosY;
-        const y2 = wy * cosP - z1 * sinP;
-        const z2 = wy * sinP + z1 * cosP;
-        const persp = camDist / Math.max(10, camDist + z2);
-        return {
-          x: cx + x1 * baseScale * persp,
-          y: cy - y2 * baseScale * persp,
-          depth: z2,
-        };
-      };
-
-      const hits: HitTarget[] = [];
-
-      const drawPoly = (
-        pts: Array<{ x: number; y: number }>,
-        fill: string | CanvasGradient,
-        stroke?: string,
-        lineWidth = 1,
-      ): Array<[number, number]> => {
-        const coords: Array<[number, number]> = pts.map((p) => [p.x, p.y]);
-        ctx.beginPath();
-        ctx.moveTo(coords[0][0], coords[0][1]);
-        for (let i = 1; i < coords.length; i++) ctx.lineTo(coords[i][0], coords[i][1]);
-        ctx.closePath();
-        ctx.fillStyle = fill;
-        ctx.fill();
-        if (stroke) {
-          ctx.strokeStyle = stroke;
-          ctx.lineWidth = lineWidth;
-          ctx.stroke();
-        }
-        return coords;
-      };
-
-      const drawBox = (
-        bx: number,
-        by: number,
-        bz: number,
-        bw: number,
-        bh: number,
-        bd: number,
-        colors: { top: string; left: string; right: string; stroke: string },
-        alpha = 1,
-        hit?: { kind: HitTarget["kind"]; id: string; label: string; sublabel: string },
-      ) => {
-        const hx = bw / 2;
-        const hz = bd / 2;
-        const p000 = project(bx - hx, by, bz - hz);
-        const p100 = project(bx + hx, by, bz - hz);
-        const p101 = project(bx + hx, by, bz + hz);
-        const p001 = project(bx - hx, by, bz + hz);
-        const p010 = project(bx - hx, by + bh, bz - hz);
-        const p110 = project(bx + hx, by + bh, bz - hz);
-        const p111 = project(bx + hx, by + bh, bz + hz);
-        const p011 = project(bx - hx, by + bh, bz + hz);
-
-        const faces = [
-          { pts: [p000, p100, p110, p010], color: colors.left, depth: (p000.depth + p100.depth + p110.depth + p010.depth) / 4, nx: 0, nz: -1 },
-          { pts: [p100, p101, p111, p110], color: colors.right, depth: (p100.depth + p101.depth + p111.depth + p110.depth) / 4, nx: 1, nz: 0 },
-          { pts: [p101, p001, p011, p111], color: colors.left, depth: (p101.depth + p001.depth + p011.depth + p111.depth) / 4, nx: 0, nz: 1 },
-          { pts: [p001, p000, p010, p011], color: colors.right, depth: (p001.depth + p000.depth + p010.depth + p011.depth) / 4, nx: -1, nz: 0 },
-        ];
-
-        // Keep only camera-facing side walls.
-        const visibleSides = faces
-          .filter((f) => f.nx * -sinY + f.nz * -cosY < 0.15)
-          .sort((a, b) => b.depth - a.depth);
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        for (const f of visibleSides) {
-          const poly = drawPoly(f.pts, f.color, colors.stroke, 0.8);
-          if (hit) hits.push({ ...hit, poly });
-        }
-        const topPoly = drawPoly([p010, p110, p111, p011], colors.top, colors.stroke, 0.9);
-        if (hit) hits.push({ ...hit, poly: topPoly });
-        ctx.restore();
-      };
-
-      // 1. Campus ground baseplate
-      const groundPts = [
-        project(-16, 0, -12.5),
-        project(16, 0, -12.5),
-        project(16, 0, 12.8),
-        project(-16, 0, 12.8),
-      ];
-      drawPoly(groundPts, dark ? "#1e293b" : "#f8fafc", dark ? "#334155" : "#cbd5e1", 1.5);
-
-      // Subtle campus grid lines
-      ctx.save();
-      ctx.strokeStyle = dark ? "rgba(148,163,184,0.08)" : "rgba(100,116,139,0.1)";
-      ctx.lineWidth = 1;
-      for (let gx = -12; gx <= 12; gx += 4) {
-        const a = project(gx, 0.01, -12);
-        const b = project(gx, 0.01, 12);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-      }
-      for (let gz = -10; gz <= 10; gz += 4) {
-        const a = project(-15, 0.01, gz);
-        const b = project(15, 0.01, gz);
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Street strip at front
-      const streetPts = [
-        project(-16, 0.02, 11.4),
-        project(16, 0.02, 11.4),
-        project(16, 0.02, 12.8),
-        project(-16, 0.02, 12.8),
-      ];
-      drawPoly(streetPts, dark ? "#0f172a" : "#cbd5e1");
-      const streetMid = project(0, 0.04, 12.1);
-      ctx.save();
-      ctx.fillStyle = dark ? "#94a3b8" : "#475569";
-      ctx.font = "600 10px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(state.layout.streetLabel, streetMid.x, streetMid.y + 3);
-      ctx.restore();
-
-      // 2. Courtyards
-      const sortedCourts = [...state.layout.courtyards].sort((a, b) => project(b.x, 0, b.z).depth - project(a.x, 0, a.z).depth);
-      for (const c of sortedCourts) {
-        const isSel = selection?.kind === "courtyard" && selection.id === c.id;
-        const fillTop =
-          c.kind === "garden"
-            ? dark
-              ? "#14532d"
-              : "#bbf7d0"
-            : dark
-              ? "#334155"
-              : "#e2e8f0";
-        const stroke = isSel ? "#2563eb" : c.kind === "garden" ? "#22c55e" : "#94a3b8";
-        drawBox(
-          c.x,
-          0,
-          c.z,
-          c.w,
-          0.12,
-          c.d,
-          {
-            top: fillTop,
-            left: shadeHex(fillTop, 0.8),
-            right: shadeHex(fillTop, 0.72),
-            stroke,
-          },
-          0.95,
-          { kind: "courtyard", id: c.id, label: c.name, sublabel: c.subtitle },
-        );
-
-        // Stylized trees inside courtyards
-        for (const [tx, tz] of c.trees) {
-          drawBox(tx, 0.12, tz, 0.22, 0.45, 0.22, { top: "#92400e", left: "#78350f", right: "#713f12", stroke: "#451a03" });
-          drawBox(tx, 0.56, tz, 0.76, 0.65, 0.76, {
-            top: dark ? "#22c55e" : "#4ade80",
-            left: dark ? "#16a34a" : "#22c55e",
-            right: dark ? "#15803d" : "#16a34a",
-            stroke: dark ? "#14532d" : "#15803d",
-          });
-        }
-
-        const lbl = project(c.x, 0.25, c.z);
-        ctx.save();
-        ctx.font = "600 10px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillStyle = isSel ? "#2563eb" : dark ? "#cbd5e1" : "#334155";
-        ctx.fillText(c.name.replace(" (Campusplatz)", ""), lbl.x, lbl.y);
-        ctx.restore();
-      }
-
-      // 3. Buildings & 3D Rooms sorted back-to-front
-      const FLOOR_H = 1.15;
-      const sortedBuildings = [...state.buildings].sort(
-        (a, b) => project(b.building.x, 0, b.building.z).depth - project(a.building.x, 0, a.building.z).depth,
-      );
-
-      for (const summary of sortedBuildings) {
-        const b = summary.building;
-        const isBuildingSel = selection?.kind === "building" && selection.id === b.id;
-        const buildingRooms = state.rooms.filter((r) => r.buildingId === b.id);
-        const maxDrawFloor = selectedFloor === "all" ? b.floors - 1 : Math.min(selectedFloor, b.floors - 1);
-
-        for (let fl = 0; fl <= maxDrawFloor; fl++) {
-          const yBase = fl * FLOOR_H;
-          const isSlice = selectedFloor !== "all";
-          const isActiveSlice = isSlice && fl === selectedFloor;
-          const isBelowSlice = isSlice && fl < selectedFloor;
-
-          const shellTop = dark ? "#334155" : "#f1f5f9";
-          const shellLeft = dark ? "#1e293b" : "#cbd5e1";
-          const shellRight = dark ? "#0f172a" : "#94a3b8";
-          const shellStroke = isBuildingSel ? "#2563eb" : dark ? "rgba(148,163,184,0.35)" : "rgba(71,85,105,0.28)";
-
-          // Floor plate / shell
-          drawBox(
-            b.x,
-            yBase,
-            b.z,
-            b.w,
-            isBelowSlice ? FLOOR_H * 0.85 : isActiveSlice ? 0.16 : FLOOR_H - 0.08,
-            b.d,
-            { top: shellTop, left: shellLeft, right: shellRight, stroke: shellStroke },
-            isBelowSlice ? 0.35 : selectedFloor === "all" ? 0.28 : 0.92,
-            {
-              kind: "building",
-              id: b.id,
-              label: b.name,
-              sublabel: `${summary.freeCount} frei · ${summary.occupiedCount + summary.mineCount} belegt`,
-            },
-          );
-
-          // Draw rooms on this floor (in "all" mode or on active slice).
-          if (!isBelowSlice) {
-            const floorRooms = buildingRooms
-              .filter((r) => r.floor === fl)
-              .sort((a, z) => project(z.x, yBase, z.z).depth - project(a.x, yBase, a.z).depth);
-
-            for (const r of floorRooms) {
-              const isRoomSel = selection?.kind === "room" && selection.id === r.id;
-              const meta = STATUS_META[r.status];
-              const roomH = isActiveSlice ? FLOOR_H * 0.72 : FLOOR_H * 0.56;
-              drawBox(
-                r.x,
-                yBase + 0.16,
-                r.z,
-                r.w,
-                roomH,
-                r.d,
-                {
-                  top: meta.top,
-                  left: shadeHex(meta.fill, 0.86),
-                  right: shadeHex(meta.fill, 0.72),
-                  stroke: isRoomSel ? "#ffffff" : dark ? "rgba(15,23,42,0.7)" : "rgba(255,255,255,0.75)",
-                },
-                isRoomSel || selectedFloor !== "all" ? 0.96 : 0.85,
-                {
-                  kind: "room",
-                  id: r.id,
-                  label: `Raum ${r.code}`,
-                  sublabel: `${b.name} · ${floorLabel(r.floor)} · ${meta.label}`,
-                },
-              );
-
-              if (isActiveSlice || isRoomSel || r.status === "mine") {
-                const rLbl = project(r.x, yBase + 0.16 + roomH + 0.12, r.z);
-                ctx.save();
-                ctx.font = isRoomSel ? "700 10px system-ui, sans-serif" : "600 9px system-ui, sans-serif";
-                ctx.textAlign = "center";
-                const text = r.code;
-                const tw = ctx.measureText(text).width;
-                ctx.fillStyle = isRoomSel ? "#2563eb" : dark ? "rgba(15,23,42,0.8)" : "rgba(255,255,255,0.85)";
-                ctx.beginPath();
-                ctx.roundRect(rLbl.x - tw / 2 - 4, rLbl.y - 9, tw + 8, 13, 4);
-                ctx.fill();
-                ctx.fillStyle = isRoomSel ? "#ffffff" : dark ? "#f8fafc" : "#0f172a";
-                ctx.fillText(text, rLbl.x, rLbl.y + 1);
-                ctx.restore();
-              }
-            }
-          }
-        }
-
-        // Building floating badge label
-        const topY = (selectedFloor === "all" ? b.floors : Math.min(selectedFloor + 1, b.floors)) * FLOOR_H + 0.45;
-        const bLbl = project(b.x, topY, b.z);
-        ctx.save();
-        ctx.font = "700 11px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        const badgeText = summary.freeCount > 0 ? `${b.house} (${summary.freeCount} frei)` : b.house;
-        const bw = ctx.measureText(badgeText).width + 14;
-        ctx.fillStyle = isBuildingSel ? "#2563eb" : dark ? "rgba(15,23,42,0.88)" : "rgba(255,255,255,0.92)";
-        ctx.strokeStyle = isBuildingSel ? "#93c5fd" : dark ? "rgba(148,163,184,0.35)" : "rgba(15,23,42,0.12)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(bLbl.x - bw / 2, bLbl.y - 11, bw, 18, 6);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = isBuildingSel ? "#ffffff" : dark ? "#f1f5f9" : "#0f172a";
-        ctx.fillText(badgeText, bLbl.x, bLbl.y + 2);
-        ctx.restore();
-      }
-
-      hitsRef.current = hits;
-    };
-
-    render();
-    const ro = new ResizeObserver(render);
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, [state, yaw, pitch, zoom, selectedFloor, selection]);
-
-  function findHit(clientX: number, clientY: number): HitTarget | null {
-    const canvas = canvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-    const hits = hitsRef.current;
-    for (let i = hits.length - 1; i >= 0; i--) {
-      if (pointInPoly(x, y, hits[i].poly)) return hits[i];
+  // Next own lecture per house; the earliest one gets the radar pin.
+  const nextByHouse = useMemo(() => {
+    const out = new Map<string, LectureView>();
+    const list = lectures.filter((l) => l.effectiveRoom && !l.effectiveOnline && !l.effectiveCancelled && l.endTs > now).sort((a, b) => a.startTs - b.startTs);
+    for (const l of list) {
+      const id = state.rooms.find((r) => r.code === roomInfo(l.effectiveRoom).room)?.buildingId;
+      if (id && !out.has(id)) out.set(id, l);
     }
-    return null;
-  }
+    return out;
+  }, [lectures, now, state]);
+  const next = useMemo(() => {
+    const hit = [...nextByHouse].sort((a, b) => a[1].startTs - b[1].startTs)[0];
+    return hit ? { buildingId: hit[0], label: `${hm(hit[1].startTs)} · ${roomInfo(hit[1].effectiveRoom).room}` } : null;
+  }, [nextByHouse]);
+
+  const route = useMemo(() => (routing && campus === "lichtenberg" ? campusRoute(from, to, stepFree) : null), [routing, campus, from, to, stepFree]);
+  const accent = settings.accent === "blue" ? "#2563eb" : "#d50c2f";
+
+  // three.js is loaded with the first visit of the map.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let gone = false;
+    setSceneError(null);
+    import("../lib/campusScene")
+      .then(({ createCampusScene }) => {
+        if (gone) return;
+        sceneRef.current = createCampusScene(host, campus, {
+          theme: themeKey,
+          accent,
+          reducedMotion: reducedMotion(),
+          onPick: (hit) => setSelection(hit),
+          onHover: setHover,
+          onYaw: (yaw) => needleRef.current?.style.setProperty("transform", `rotate(${yaw}rad)`),
+        });
+        setReady((n) => n + 1);
+      })
+      .catch((e) => !gone && setSceneError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      gone = true;
+      sceneRef.current?.dispose();
+      sceneRef.current = null;
+    };
+  }, [campus, themeKey, accent]);
+
+  useEffect(() => {
+    sceneRef.current?.update({ state, floor: selectedFloor, selected: selection, radar, next, route });
+  }, [ready, state, selectedFloor, selection, radar, next, route]);
 
   const selectedRoom: Room3D | null = selection?.kind === "room" ? state.rooms.find((r) => r.id === selection.id) ?? null : null;
   const selectedBuilding: BuildingSummary | null =
@@ -545,6 +214,30 @@ export default function CampusMap3D({
   const totalFreeNow = state.buildings.reduce((s, b) => s + b.freeCount, 0);
   const totalOccupiedNow = state.buildings.reduce((s, b) => s + b.occupiedCount + b.mineCount, 0);
   const maps = mapsLinks(campus);
+  const hoverText = (() => {
+    if (!hover) return null;
+    if (hover.kind === "room") {
+      const r = state.rooms.find((x) => x.id === hover.id);
+      return r && { a: `Raum ${r.code}`, b: `${floorLabel(r.floor)} · ${STATUS_META[r.status].label}` };
+    }
+    if (hover.kind === "courtyard") {
+      const c = state.layout.courtyards.find((x) => x.id === hover.id);
+      return c && { a: c.name, b: c.subtitle };
+    }
+    const b = state.buildings.find((x) => x.building.id === hover.id);
+    return b && { a: b.building.name, b: b.building.subtitle };
+  })();
+  const routeTo = (house: string, end: "from" | "to") => {
+    const id = `h:${house}`;
+    if (end === "to") {
+      setTo(id);
+      if (from === id) setFrom("s:gensinger");
+    } else {
+      setFrom(id);
+      if (to === id) setTo(id === "h:1" ? "h:6B" : "h:1");
+    }
+    setRouting(true);
+  };
 
   return (
     <div className="space-y-3">
@@ -558,7 +251,7 @@ export default function CampusMap3D({
           />
           <div className="flex items-center gap-2">
             <span className="hidden text-xs text-slate-500 sm:inline">
-              {cacheTs ? `VVZ geladen` : "VVZ noch nicht geladen"}
+              {cacheTs ? `VVZ vom ${fmtDateTime(cacheTs)}` : "VVZ noch nicht geladen"}
             </span>
             <Button variant="ghost" className="px-2.5 py-1.5 text-xs" onClick={onLoadVvz} disabled={busy}>
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} VVZ laden
@@ -572,7 +265,7 @@ export default function CampusMap3D({
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
             <input
               className={cx(inputClass, "pl-9")}
-              placeholder="Raum (z. B. 6B.2.01), Haus oder Hof suchen …"
+              placeholder="Raum, Haus oder Hof suchen …"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -637,7 +330,7 @@ export default function CampusMap3D({
             <Clock className="h-3.5 w-3.5" /> Jetzt ({formatMinutes(liveMinute)})
           </button>
           <select
-            className={cx(inputClass, "w-auto py-1 text-xs")}
+            className={cx(inputClass, "!w-auto py-1 text-xs")}
             value={activeWeekday}
             onChange={(e) => {
               setUseLiveTime(false);
@@ -660,107 +353,128 @@ export default function CampusMap3D({
               setUseLiveTime(false);
               setCustomMinute(Number(e.target.value));
             }}
-            className="min-w-[140px] flex-1 accent-blue-600"
+            className="h-11 min-w-[140px] flex-1 accent-blue-600"
           />
           <span className="w-12 text-right font-mono font-medium">{formatMinutes(activeMinute)}</span>
         </div>
       </Card>
 
-      {/* 3D Canvas Viewport */}
-      <Card className="relative overflow-hidden p-0">
-        <div ref={wrapRef} className="relative h-[360px] w-full touch-none select-none sm:h-[440px]">
-          <canvas
-            ref={canvasRef}
-            className="block h-full w-full"
-            style={{ cursor: hover ? "pointer" : dragRef.current.active ? "grabbing" : "grab" }}
-            onPointerDown={(e) => {
-              (e.currentTarget as HTMLCanvasElement).setPointerCapture(e.pointerId);
-              dragRef.current = { active: true, x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
-            }}
-            onPointerMove={(e) => {
-              if (dragRef.current.active) {
-                const dx = e.clientX - dragRef.current.x;
-                const dy = e.clientY - dragRef.current.y;
-                if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
-                setYaw(dragRef.current.yaw + dx * 0.008);
-                setPitch(Math.max(0.25, Math.min(1.38, dragRef.current.pitch + dy * 0.007)));
-                setHover(null);
-              } else {
-                const hit = findHit(e.clientX, e.clientY);
-                if (hit) {
-                  const rect = wrapRef.current!.getBoundingClientRect();
-                  setHover({ x: e.clientX - rect.left, y: e.clientY - rect.top, label: hit.label, sublabel: hit.sublabel });
-                } else {
-                  setHover(null);
-                }
-              }
-            }}
-            onPointerUp={(e) => {
-              const wasClick = dragRef.current.active && !dragRef.current.moved;
-              dragRef.current.active = false;
-              if (wasClick) {
-                const hit = findHit(e.clientX, e.clientY);
-                setSelection(hit ? { kind: hit.kind, id: hit.id } : null);
-              }
-            }}
-            onPointerLeave={() => {
-              dragRef.current.active = false;
-              setHover(null);
-            }}
-            onWheel={(e) => {
-              e.preventDefault();
-              setZoom((z) => Math.max(0.65, Math.min(2.2, z - e.deltaY * 0.001)));
-            }}
-          />
+      {/* Radar + route */}
+      <Card className="space-y-2.5 p-3 sm:px-4">
+        <div className="flex flex-wrap gap-2">
+          <button aria-pressed={radar} onClick={() => (!radar && !cacheTs ? onLoadVvz() : undefined, setRadar((v) => !v))} className={cx("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium", radar ? "bg-blue-600 text-white" : "bg-slate-900/5 text-slate-700 dark:bg-white/10 dark:text-neutral-200")}>
+            <Radar className="h-3.5 w-3.5" /> Raum-Radar
+          </button>
+          {campus === "lichtenberg" && (
+            <button aria-pressed={routing} onClick={() => setRouting((v) => !v)} className={cx("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium", routing ? "bg-blue-600 text-white" : "bg-slate-900/5 text-slate-700 dark:bg-white/10 dark:text-neutral-200")}>
+              <Footprints className="h-3.5 w-3.5" /> Fußweg
+            </button>
+          )}
+          {radar && (
+            <p className="min-w-0 flex-1 basis-48 self-center text-xs text-slate-500">
+              {cacheTs ? `${totalFreeNow} freie Räume laut S.A.M.` : "Freie Räume erscheinen, sobald das S.A.M.-Vorlesungsverzeichnis geladen ist."}
+              {next ? ` Nächste Vorlesung: ${next.label}.` : ""}
+            </p>
+          )}
+        </div>
+        {routing && campus === "lichtenberg" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {([["Start", from, setFrom], ["Ziel", to, setTo]] as const).map(([label, value, set], i) => (
+                <div key={label} className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+                  {i === 1 && (
+                    <button aria-label="Start und Ziel tauschen" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-900/5 dark:hover:bg-white/10" onClick={() => (setFrom(to), setTo(from))}>
+                      <ArrowLeftRight className="h-4 w-4" />
+                    </button>
+                  )}
+                  <select aria-label={label} className={cx(inputClass, "min-w-0 flex-1 py-1.5 text-xs")} value={value} onChange={(e) => set(e.target.value)}>
+                    {PLACES.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {label}: {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+              <label className="flex items-center gap-1.5 text-xs font-medium">
+                <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={stepFree} onChange={(e) => setStepFree(e.target.checked)} />
+                <Accessibility className="h-4 w-4 text-blue-600" /> Stufenlos
+              </label>
+            </div>
+            {route ? (
+              <div className="text-xs text-slate-600 dark:text-neutral-300" role="status">
+                <b className="text-sm text-slate-900 dark:text-white">{route.minutes} min</b> · {route.meters.toLocaleString("de-DE")} m
+                {from.startsWith("h:") && ` · ab Eingang ${route.from}`}
+                {to.startsWith("h:") && ` · bis Eingang ${route.to}`}
+                {route.steps && " · mit Stufen"}
+                {route.passage && " · Durchgang durch Haus 3 (nur wenn geöffnet)"}
+                {route.unconfirmed.length > 0 && <div className="mt-1 text-amber-700 dark:text-amber-300">Stufenloser Eingang nicht bestätigt: {route.unconfirmed.join(", ")}. Bitte vorher erfragen.</div>}
+                {stepFree && <div className="mt-1 text-slate-500">Aufzüge sind nicht erfasst.</div>}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">Bitte zwei verschiedene Orte wählen.</p>
+            )}
+          </div>
+        )}
+      </Card>
 
-          {/* Hover Tooltip */}
-          {hover && (
+      {/* 3D viewport */}
+      <Card className="relative overflow-hidden p-0">
+        <div className="relative h-[400px] w-full select-none sm:h-[520px]">
+          <div ref={hostRef} className="absolute inset-0" />
+          {!ready && !sceneError && (
+            <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" /> 3D-Karte wird geladen …
+            </div>
+          )}
+          {sceneError && <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-slate-500">3D-Ansicht nicht möglich ({sceneError}). Häuser und Räume kannst du unten auswählen.</div>}
+
+          {hover && hoverText && (
             <div
-              className="pointer-events-none absolute z-10 rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-xs text-white shadow-md backdrop-blur"
-              style={{ left: Math.min(hover.x + 12, (wrapRef.current?.clientWidth ?? 300) - 180), top: Math.max(8, hover.y - 44) }}
+              className="pointer-events-none absolute z-10 max-w-44 rounded-lg bg-slate-900/90 px-2.5 py-1.5 text-xs text-white shadow-md"
+              style={{ left: Math.max(4, Math.min(hover.x + 12, (hostRef.current?.clientWidth ?? 300) - 180)), top: Math.max(8, hover.y - 56) }}
             >
-              <div className="font-semibold">{hover.label}</div>
-              <div className="text-[11px] text-slate-300">{hover.sublabel}</div>
+              <div className="font-semibold">{hoverText.a}</div>
+              <div className="text-[11px] text-slate-300">{hoverText.b}</div>
             </div>
           )}
 
-          {/* Camera controls */}
-          <div className="absolute right-3 bottom-3 flex flex-col gap-1">
-            <button
-              aria-label="Hineinzoomen"
-              onClick={() => setZoom((z) => Math.min(2.2, z + 0.2))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-slate-700 shadow hover:bg-white dark:bg-neutral-900/90 dark:text-neutral-200"
-            >
-              <ZoomIn className="h-4 w-4" />
-            </button>
-            <button
-              aria-label="Herauszoomen"
-              onClick={() => setZoom((z) => Math.max(0.65, z - 0.2))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-slate-700 shadow hover:bg-white dark:bg-neutral-900/90 dark:text-neutral-200"
-            >
-              <ZoomOut className="h-4 w-4" />
-            </button>
-            <button
-              aria-label="Ansicht zurücksetzen"
-              onClick={() => {
-                setYaw(-0.58);
-                setPitch(0.66);
-                setZoom(1);
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/90 text-slate-700 shadow hover:bg-white dark:bg-neutral-900/90 dark:text-neutral-200"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
+          <div className="absolute right-3 bottom-3 flex flex-col gap-1.5">
+            {(
+              [
+                ["Nach Norden ausrichten", () => sceneRef.current?.reset(), <span ref={needleRef} className="block"><Navigation2 className="h-4 w-4 fill-red-600 text-red-600" /></span>],
+                ["Hineinzoomen", () => sceneRef.current?.zoom(0.75), <ZoomIn className="h-4 w-4" />],
+                ["Herauszoomen", () => sceneRef.current?.zoom(1.33), <ZoomOut className="h-4 w-4" />],
+              ] as const
+            ).map(([label, run, icon]) => (
+              <button key={label} aria-label={label} title={label} onClick={run} className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/90 text-slate-700 shadow hover:bg-white dark:bg-neutral-900/90 dark:text-neutral-200">
+                {icon}
+              </button>
+            ))}
           </div>
 
-          {/* Hint + Legend */}
-          <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 text-[11px] font-medium shadow-sm backdrop-blur dark:bg-neutral-900/85">
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-green-500" /> Frei</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Gleich</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-red-500" /> Belegt</span>
-            <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-full bg-blue-500" /> Deine VL</span>
-            <span className="hidden text-slate-400 sm:inline">· Ziehen = Drehen · Klick = Details</span>
+        </div>
+        {(radar || selectedFloor !== "all") && (
+          <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-2 text-[11px] font-medium">
+            {(selectedFloor !== "all"
+              ? [["bg-green-500", "Frei"], ["bg-amber-500", "Gleich belegt"], ["bg-red-500", "Belegt"], ["bg-blue-500", "Deine VL"]]
+              : [["bg-green-600", "Freie Räume"], ["bg-amber-700", "Nichts frei"], ["bg-slate-400", "Keine Daten"], ["bg-blue-600", "Nächste Vorlesung"]]
+            ).map(([dot, text]) => (
+              <span key={text} className="flex items-center gap-1">
+                <span className={cx("h-2.5 w-2.5 rounded-full", dot)} /> {text}
+              </span>
+            ))}
           </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1.5 text-[11px] text-slate-500">
+          <span>{window.matchMedia("(pointer: coarse)").matches ? "Ein Finger dreht, zwei Finger verschieben und zoomen." : "Ziehen dreht, Umschalt + Ziehen verschiebt, nach einem Klick zoomt das Mausrad."}</span>
+          {campus === "lichtenberg" ? (
+            <button className="hover:underline" onClick={() => void openUrl("https://www.openstreetmap.org/copyright")}>
+              Kartendaten © OpenStreetMap-Mitwirkende
+            </button>
+          ) : (
+            <span>Schematische Darstellung</span>
+          )}
         </div>
       </Card>
 
@@ -875,10 +589,12 @@ export default function CampusMap3D({
               <div className="flex items-center gap-2">
                 <Building2 className="h-5 w-5 text-blue-600" />
                 <h3 className="text-base font-semibold">{selectedBuilding.building.name}</h3>
-                <Badge tone="green">{selectedBuilding.freeCount} frei</Badge>
-                <Badge tone="red">{selectedBuilding.occupiedCount + selectedBuilding.mineCount} belegt</Badge>
+                {cacheTs && <Badge tone="green">{selectedBuilding.freeCount} frei</Badge>}
+                {selectedBuilding.occupiedCount + selectedBuilding.mineCount > 0 && <Badge tone="red">{selectedBuilding.occupiedCount + selectedBuilding.mineCount} belegt</Badge>}
               </div>
-              <p className="mt-0.5 text-xs text-slate-500">{selectedBuilding.building.subtitle}</p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {selectedBuilding.building.subtitle} · {selectedBuilding.building.floors} Geschosse
+              </p>
             </div>
             {selectedBuilding.building.printers.length > 0 && (
               <Badge tone="teal">
@@ -886,6 +602,44 @@ export default function CampusMap3D({
               </Badge>
             )}
           </div>
+
+          <div className="space-y-1 text-sm">
+            <div>
+              <span className="text-slate-500">Nächste Vorlesung hier: </span>
+              {(() => {
+                const l = nextByHouse.get(selectedBuilding.building.id);
+                return l ? <b className="font-medium">{l.title} · {fmtDateTime(l.startTs)} · {l.effectiveRoom}</b> : "keine eingetragen";
+              })()}
+            </div>
+            <div>
+              <span className="text-slate-500">Freie Lernräume jetzt: </span>
+              {cacheTs
+                ? state.rooms.filter((r) => r.buildingId === selectedBuilding.building.id && r.status === "free").slice(0, 6).map((r) => r.code).join(", ") || "keine bekannt"
+                : "erst „VVZ laden“"}
+            </div>
+            {campus === "lichtenberg" && (
+              <div className="flex items-start gap-1.5 text-xs text-slate-500">
+                <Accessibility className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                {(() => {
+                  const e = GEO.ent.filter((x) => x[0] === selectedBuilding.building.house && x[2] === 1).map((x) => x[3]);
+                  return e.length ? `Stufenloser Eingang: ${e.join("; ")}` : "Stufenloser Eingang nicht bestätigt";
+                })()}
+              </div>
+            )}
+          </div>
+          {campus === "lichtenberg" && (
+            <div className="flex flex-wrap gap-1.5">
+              <Button className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "to")}>
+                <Footprints className="h-3.5 w-3.5" /> Fußweg hierher
+              </Button>
+              <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "from")}>
+                Von hier starten
+              </Button>
+              <Button variant="ghost" className="px-2.5 py-1 text-xs" aria-label="Auswahl schließen" onClick={() => setSelection(null)}>
+                <X className="h-3.5 w-3.5" /> Schließen
+              </Button>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-1.5">
             {Array.from({ length: selectedBuilding.building.floors }, (_, fl) => (
@@ -970,9 +724,9 @@ export default function CampusMap3D({
               {state.layout.name} · {formatMinutes(activeMinute)}
             </div>
             <div className="text-xs text-slate-500">
-              {state.hasOccupancyData
+              {cacheTs
                 ? `${totalFreeNow} freie Räume · ${totalOccupiedNow} belegte Räume. Tippe auf ein Haus, einen Raum oder einen Hof.`
-                : "Tippe auf „VVZ laden“, um die Live-Raumbelegung aller Häuser zu sehen, oder klicke direkt auf Gebäude und Höfe."}
+                : "Tippe auf „VVZ laden“, um die Raumbelegung aller Häuser zu sehen, oder klicke direkt auf Gebäude und Höfe."}
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5">

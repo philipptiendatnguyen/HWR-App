@@ -27,7 +27,7 @@ export function roomInfo(raw: string): RoomInfo {
   let campus: CampusId | null = LICHTENBERG_RE.test(room) ? "lichtenberg" : SCHOENEBERG_RE.test(room) ? "schoeneberg" : null;
   let house: string | null = null;
   let floor: string | null = null;
-  let m = /\b(\d{1,2}[A-Z]?)\.(\d)\.(\d{1,3})\b/.exec(room) ?? /\b(\d{1,2}[A-Z]?)\.(\d)(\d{2})[a-z]?\b/.exec(room);
+  let m = /\b(\d{1,2}[A-Z]?)\.(\d)\.(\d{1,3})\b/.exec(room) ?? /\b(\d{1,2}[A-Z]?)\.(\d)(\d{2,3})[a-z]?\b/.exec(room);
   if (m) {
     house = m[1];
     floor = m[2];

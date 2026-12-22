@@ -15,6 +15,9 @@ import { joinMeeting } from "../lib/meeting";
 import { openDocument } from "../lib/nav";
 import { openUrl } from "../lib/open";
 import { useNow } from "../lib/platform";
+import { parseResumeCourse, THIS_DEVICE } from "../lib/resume";
+import { addVersion } from "../lib/submission";
+import { SubmissionCheck, usePreflight, VersionList } from "../components/SubmissionCheck";
 import { useData } from "../lib/store";
 import { CHAT_EVENT, Messages, startChat, usePins } from "../components/MoodleChat";
 
@@ -49,13 +52,18 @@ function Loading({ state, children }: { state: { loading: boolean; error: string
 }
 
 export default function Courses() {
-  const { courses } = useData();
+  const { courses, settings, updateSetting } = useData();
   const [tab, setTab] = useState<"kurse" | "abgaben" | "chat">("kurse");
   const [query, setQuery] = useState("");
   const [sem, setSem] = useState("alle");
-  const [open, setOpen] = useState<Course | null>(null);
+  // The course stays open across views and devices until "back" closes it.
+  const [open, setOpenState] = useState<Course | null>(() => courses.find((c) => c.id === parseResumeCourse(settings.resume_course)?.id) ?? null);
+  const setOpen = (c: Course | null) => {
+    setOpenState(c);
+    void updateSetting("resume_course", c ? JSON.stringify({ id: c.id, at: Date.now(), device: THIS_DEVICE }) : "");
+  };
   useEffect(() => {
-    const onChat = () => (setOpen(null), setTab("chat"));
+    const onChat = () => (setOpenState(null), setTab("chat"));
     window.addEventListener(CHAT_EVENT, onChat);
     return () => window.removeEventListener(CHAT_EVENT, onChat);
   }, []);
@@ -368,7 +376,7 @@ function ParticipantList({ courseId }: { courseId: number }) {
           {shown.map((p) => (
             <div key={p.id} className="flex items-center gap-3 px-4 py-2 text-sm">
               <Users className="h-4 w-4 shrink-0 text-slate-400" />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
+              <span className="private min-w-0 flex-1 truncate">{p.name}</span>
               <span className="text-xs text-slate-500">{[...p.roles, ...p.groups].join(" · ")}</span>
               <button aria-label={isPinned(p.id) ? "Lernpartner lösen" : "Als Lernpartner anpinnen"} title="Lernpartner anpinnen" onClick={() => togglePin({ id: p.id, name: p.name, courseId })}>
                 <Pin className={cx("h-4 w-4", isPinned(p.id) ? "fill-current text-amber-500 dark:text-amber-300" : "text-slate-500")} />
@@ -403,7 +411,7 @@ function Assignments({ courseIds }: { courseIds: number[] }) {
         // Session fallback (no token): assignments from the synced Moodle tasks.
         tasks
           .filter((t) => courseIds.includes(t.courseId) && /assign/.test(t.kind + t.url))
-          .map((t) => ({ id: 0, cmid: cmidFromUrl(t.url)?.cmid ?? 0, courseId: t.courseId, name: t.name, intro: t.description, dueTs: t.dueTs, cutoffTs: null, allowFromTs: null, onlineText: true, files: true, maxFiles: 5, fileTypes: "", drafts: false })),
+          .map((t) => ({ id: 0, cmid: cmidFromUrl(t.url)?.cmid ?? 0, courseId: t.courseId, name: t.name, intro: t.description, dueTs: t.dueTs, cutoffTs: null, allowFromTs: null, onlineText: true, files: true, maxFiles: 5, fileTypes: "", drafts: false, maxBytes: null, team: false })),
       ),
     [courseIds.join(",")],
   );
@@ -419,13 +427,17 @@ function Assignments({ courseIds }: { courseIds: number[] }) {
 }
 
 function AssignmentCard({ a, courseName, now, showCourse }: { a: Assignment; courseName: string; now: number; showCourse: boolean }) {
-  const { showToast } = useData();
+  const { showToast, settings, updateSetting } = useData();
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<SubmissionStatus | null>(null);
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<File[]>([]);
   const [grading, setGrading] = useState(false);
+  const [final, setFinal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const checks = usePreflight(a, picked, status, now);
+  const blocked = checks.some((c) => c.state === "fail");
+  const keep = async (sent: boolean) => updateSetting("submission_versions", await addVersion(settings.submission_versions, a.cmid, picked, text.trim() || null, final || (sent && grading), sent));
   useEffect(() => {
     if (open && a.id) api.moodle.submissionStatus(a.id).then(setStatus, () => setStatus(null));
   }, [open, a.id]);
@@ -434,6 +446,7 @@ function AssignmentCard({ a, courseName, now, showCourse }: { a: Assignment; cou
     try {
       const files = await Promise.all(picked.map(async (f) => ({ name: f.name, type: f.type || "application/octet-stream", data: new Uint8Array(await f.arrayBuffer()) })));
       await api.moodle.submit(a, a.onlineText && text.trim() ? text.trim() : null, files, grading);
+      await keep(true).catch((e) => showToast(`Abgegeben, aber lokale Version fehlt: ${errorMessage(e)}`));
       showToast(grading ? "Abgegeben" : "Abgabe gespeichert");
       setPicked([]);
       setText("");
@@ -464,7 +477,7 @@ function AssignmentCard({ a, courseName, now, showCourse }: { a: Assignment; cou
             <div className="flex flex-wrap gap-1.5">
               <Badge tone={status.status === "Abgegeben" ? "green" : "slate"}>{status.status}</Badge>
               <Badge tone="blue">{status.grading}</Badge>
-              {status.grade && <Badge tone="purple">Note: {status.grade}</Badge>}
+              {status.grade && <Badge tone="purple" className="private">Note: {status.grade}</Badge>}
             </div>
           )}
           {a.onlineText && <textarea className={cx(inputClass, "min-h-24")} placeholder="Online-Text (optional)" value={text} onChange={(e) => setText(e.target.value)} />}
@@ -479,10 +492,24 @@ function AssignmentCard({ a, courseName, now, showCourse }: { a: Assignment; cou
               <input type="checkbox" checked={grading} onChange={(e) => setGrading(e.target.checked)} /> Zur Bewertung abgeben (danach keine Änderungen mehr)
             </label>
           )}
+          {(picked.length > 0 || text.trim()) && (
+            <>
+              <SubmissionCheck a={a} checks={checks} />
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={final} onChange={(e) => setFinal(e.target.checked)} /> Als „final“ ablegen
+              </label>
+            </>
+          )}
+          <VersionList cmid={a.cmid} />
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" disabled={busy || (!picked.length && !text.trim())} onClick={() => void submit()}>
+            <Button variant="primary" disabled={busy || blocked || (!picked.length && !text.trim())} onClick={() => void submit()}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Einreichen
             </Button>
+            {(picked.length > 0 || text.trim()) && (
+              <Button disabled={busy} onClick={() => void keep(false).then(() => showToast("Entwurf auf diesem Gerät gesichert"), (e) => showToast(errorMessage(e)))}>
+                <HardDriveDownload className="h-4 w-4" /> Nur lokal sichern
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => void openUrl(`https://moodle.hwr-berlin.de/mod/assign/view.php?id=${a.cmid}`)}>In Moodle öffnen</Button>
           </div>
         </div>

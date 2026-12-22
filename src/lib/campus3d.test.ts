@@ -35,6 +35,8 @@ describe("3D campus map occupancy", () => {
     const slots: RoomSlot[] = [
       { room: "6B.2.99", campus: "lichtenberg", weekday: 3, from: 9 * 60 + 45, to: 11 * 60 + 15 },
       { room: "5.2001", campus: "lichtenberg", weekday: 3, from: 10 * 60 + 15, to: 11 * 60 + 45 },
+      { room: "1.001", campus: "lichtenberg", weekday: 1, from: 8 * 60, to: 9 * 60 },
+      { room: "77.101", campus: "lichtenberg", weekday: 3, from: 8 * 60, to: 9 * 60 },
     ];
     const lectures: LectureView[] = [makeLecture("6A.101", thu1000, thu1130, "Mikroökonomie")];
 

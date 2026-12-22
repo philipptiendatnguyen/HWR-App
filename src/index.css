@@ -82,6 +82,57 @@ html.dark .glass-strong {
   background: rgba(22, 22, 26, 0.82);
 }
 
+/* OLED: real black surfaces, separated by lines instead of blur and glow. */
+html.oled body,
+html.oled .app-bg {
+  background: #000;
+}
+html.oled :is(.glass, .glass-strong) {
+  background: #000;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+html.oled .glass {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+/* HWR red as accent: every blue utility follows these variables. */
+html.accent-red {
+  --color-blue-50: #fff1f2;
+  --color-blue-100: #ffe0e4;
+  --color-blue-200: #ffc6cd;
+  --color-blue-300: #ff9dab;
+  --color-blue-400: #ff7186;
+  --color-blue-500: #e11d42;
+  --color-blue-600: #d50c2f;
+  --color-blue-700: #b00a27;
+  --color-blue-800: #920d25;
+  --color-blue-900: #7c1024;
+  --color-blue-950: #45030f;
+}
+
+/* Privacy mode: marked content stays in the layout but cannot be read or copied. */
+html.privacy .private {
+  filter: blur(0.5em);
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.privacy .private :is(img, input, textarea) {
+  opacity: 0.4;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .pt-safe {
   padding-top: env(safe-area-inset-top);
 }
@@ -174,10 +225,10 @@ input[type="time"] {
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
   select {
     min-height: 44px;
-    font-size: 16px;
+    font-size: max(16px, 1rem);
   }
   textarea {
-    font-size: 16px;
+    font-size: max(16px, 1rem);
   }
 }
 

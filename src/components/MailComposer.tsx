@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MailItem } from "../core/types";
 import { api, errorMessage } from "../lib/api";
 import { sanitizeHtml } from "../lib/sanitize";
+import { DRAFT_KEY, latestDraft, THIS_DEVICE } from "../lib/resume";
 import { useData } from "../lib/store";
 import { Button, Modal, Segmented, cx, inputClass } from "./ui";
 
@@ -21,7 +22,6 @@ export interface ComposeInit {
 export const COMPOSE_EVENT = "hwr-app:compose";
 export const compose = (init: ComposeInit) => window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: init }));
 
-const DRAFT_KEY = "hwr-mail-draft";
 const splitAddr = (s: string) => s.split(/[,;]\s*/).map((x) => x.trim()).filter(Boolean);
 const validAddr = (a: string) => /[^\s@<]+@[^\s@>]+\.[a-z]{2,}/i.test(a);
 
@@ -38,7 +38,7 @@ function Recipients({ label, value, onChange, contacts }: { label: string; value
     <label className="flex flex-wrap items-center gap-1 border-b border-slate-900/10 py-1.5 text-sm dark:border-white/10">
       <span className="w-10 shrink-0 text-xs text-slate-500">{label}</span>
       {value.map((a) => (
-        <span key={a} className={cx("flex items-center gap-1 rounded-full px-2 py-0.5 text-xs", validAddr(a) ? "bg-blue-500/15 text-blue-800 dark:text-blue-200" : "bg-red-500/15 text-red-700 dark:text-red-200")}>
+        <span key={a} className={cx("private flex items-center gap-1 rounded-full px-2 py-0.5 text-xs", validAddr(a) ? "bg-blue-500/15 text-blue-800 dark:text-blue-200" : "bg-red-500/15 text-red-700 dark:text-red-200")}>
           {a}
           <button type="button" onClick={() => onChange(value.filter((x) => x !== a))} aria-label={`${a} entfernen`}>
             <X className="h-3 w-3" />
@@ -82,10 +82,13 @@ export default function MailComposer() {
   const editor = useRef<HTMLDivElement>(null);
   const initialHtml = useRef("");
 
+  const remoteDraft = useRef(settings.resume_draft);
+  remoteDraft.current = settings.resume_draft;
+
   useEffect(() => {
     const onCompose = (e: Event) => {
       const d = ((e as CustomEvent).detail ?? {}) as ComposeInit;
-      const saved = !d.to && !d.subject && !d.html ? (JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null") as (ComposeInit & { text?: string }) | null) : null;
+      const saved = !d.to && !d.subject && !d.html && !d.files ? latestDraft(remoteDraft.current) : null;
       const init = saved ?? d;
       setTo(init.to ?? []);
       setCc(init.cc ?? []);
@@ -117,11 +120,30 @@ export default function MailComposer() {
 
   const body = () => (mode === "html" ? editor.current?.innerHTML ?? "" : plainText);
 
+  /** Keeps the text on this device and (up to 60 kB) for the user's other devices; attachments are not included. */
+  function keep(): boolean {
+    if (!to.length && !subject && !body().replace(/<[^>]+>|&nbsp;|\s/g, "")) return false;
+    const raw = JSON.stringify({ to, cc, subject, msgref: ref.msgref, sendtype: ref.sendtype, at: Date.now(), device: THIS_DEVICE, ...(mode === "html" ? { html: body() } : { text: body() }) });
+    localStorage.setItem(DRAFT_KEY, raw);
+    if (raw.length < 60_000) void updateSetting("resume_draft", raw);
+    return true;
+  }
+  // App switched away or closed while writing: the draft is already safe.
+  const keepRef = useRef(keep);
+  keepRef.current = keep;
+  useEffect(() => {
+    if (!open) return;
+    const onHide = () => document.visibilityState === "hidden" && keepRef.current();
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [open]);
+
   function close(keepDraft: boolean) {
-    if (keepDraft && (to.length || subject || body().replace(/<[^>]+>|&nbsp;|\s/g, ""))) {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ to, cc, subject, msgref: ref.msgref, sendtype: ref.sendtype, ...(mode === "html" ? { html: body() } : { text: body() }) }));
-      showToast("Entwurf lokal gespeichert");
-    } else localStorage.removeItem(DRAFT_KEY);
+    if (keepDraft && keep()) showToast("Entwurf gespeichert");
+    else {
+      localStorage.removeItem(DRAFT_KEY);
+      if (settings.resume_draft) void updateSetting("resume_draft", "");
+    }
     if (editor.current) editor.current.innerHTML = "";
     setOpen(false);
   }

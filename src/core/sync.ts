@@ -1,4 +1,5 @@
 import { moodleMuted, parseDual } from "./dualStudy";
+import { deliverDigest, parseDigest, queueDigest } from "./digest";
 // Sync orchestration: fetch all sources, diff against IndexedDB, persist, recompute
 // email overrides, publish the calendar feed and raise notifications.
 // Runs in the page (all platforms) and in the PWA service worker (periodic background sync).
@@ -16,6 +17,7 @@ import { samFetch } from "./scrapers/sam";
 import { oxRecent } from "./scrapers/oxMail";
 import { fetchTimetable } from "./scrapers/timetable";
 import { session } from "./session";
+import { parseBlocks } from "./timeBlocks";
 import { transport } from "./transport";
 import type { ChangeEntry, Lecture, LectureView, MailItem, ManualLecture, SyncProgress, SyncReport, Task } from "./types";
 import { berlinDateKey, collapse, fmtBerlin, nowTs } from "./util";
@@ -116,7 +118,7 @@ export function diffLectureEntries(old: Lecture[], next: Lecture[], now: number)
   const oldMap = new Map(old.filter((l) => l.endTs >= now).map((l) => [l.uid, l]));
   const newMap = new Map(next.filter((l) => l.endTs >= now).map((l) => [l.uid, l]));
   const out: ChangeEntry[] = [];
-  const entry = (kind: ChangeEntry["kind"], title: string, before?: string | null, after?: string | null): ChangeEntry => ({
+  const entry = (kind: ChangeEntry["kind"], title: string, before: string | null | undefined, after: string | null | undefined, startTs: number): ChangeEntry => ({
     kind,
     area: "Stundenplan",
     title,
@@ -124,6 +126,7 @@ export function diffLectureEntries(old: Lecture[], next: Lecture[], now: number)
     after: after ?? null,
     source: "Kalender (.ics)",
     at: now,
+    ref: `lecture:${startTs}`,
   });
   const added = [...newMap.values()].filter((l) => !oldMap.has(l.uid)).sort((a, b) => a.startTs - b.startTs);
   const removed = [...oldMap.values()].filter((l) => !newMap.has(l.uid)).sort((a, b) => a.startTs - b.startTs);
@@ -135,18 +138,18 @@ export function diffLectureEntries(old: Lecture[], next: Lecture[], now: number)
     const partner = added.find((a) => !usedAdded.has(a.uid) && a.title === r.title && berlinDateKey(a.startTs) === day);
     if (partner) {
       usedAdded.add(partner.uid);
-      out.push(entry("geändert", `${r.title}: Zeit`, fmtBerlin(r.startTs), fmtBerlin(partner.startTs)));
+      out.push(entry("geändert", `${r.title}: Zeit`, fmtBerlin(r.startTs), fmtBerlin(partner.startTs), partner.startTs));
     } else {
-      out.push(entry("entfernt", r.title, fmtBerlin(r.startTs), null));
+      out.push(entry("entfernt", r.title, fmtBerlin(r.startTs), null, r.startTs));
     }
   }
-  for (const a of added) if (!usedAdded.has(a.uid)) out.push(entry("neu", a.title, null, `${fmtBerlin(a.startTs)}${a.room ? ` · ${a.room}` : ""}`));
+  for (const a of added) if (!usedAdded.has(a.uid)) out.push(entry("neu", a.title, null, `${fmtBerlin(a.startTs)}${a.room ? ` · ${a.room}` : ""}`, a.startTs));
   for (const [uid, n] of newMap) {
     const o = oldMap.get(uid);
     if (!o) continue;
-    if (o.room !== n.room && n.room) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)}): Raum`, o.room || "–", n.room));
-    if (!o.cancelled && n.cancelled) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)})`, "findet statt", "entfällt"));
-    if (!o.online && n.online) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)})`, "Präsenz", "online"));
+    if (o.room !== n.room && n.room) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)}): Raum`, o.room || "–", n.room, n.startTs));
+    if (!o.cancelled && n.cancelled) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)})`, "findet statt", "entfällt", n.startTs));
+    if (!o.online && n.online) out.push(entry("geändert", `${n.title} (${fmtBerlin(n.startTs)})`, "Präsenz", "online", n.startTs));
   }
   return out;
 }
@@ -188,6 +191,16 @@ const SETTING_LABELS: Record<string, string> = {
   doc_org: "Dokument-Ordner",
   doc_topics_ai: "KI-Themen",
   study_plans: "Lernpläne",
+  accent: "Akzentfarbe",
+  font_scale: "Schriftgröße",
+  mensa_prefs: "Mensa-Filter",
+  digest: "Smart-Digest",
+  resume_pdf: "PDF-Leseposition",
+  resume_course: "Zuletzt geöffneter Kurs",
+  resume_draft: "Mail-Entwurf",
+  resume_timer: "Lern-Timer",
+  name_schemes: "Namensschema für Abgaben",
+  time_blocks: "Lernblöcke",
 };
 /** Short readable value; long/structured values are only summarised (never secrets – those are not synced). */
 const summarise = (v: string | null) => (v == null || v === "" ? "–" : v.length > 60 || /^[[{]/.test(v) ? "(aktualisiert)" : v);
@@ -240,7 +253,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
 
   // -------------------------------------------------------------- other devices (pull + push)
   try {
-    const applied = await exchange();
+    const applied = (await exchange()).filter((a) => !a.key.startsWith("resume_"));
     if (applied.length) report.changes.push(`Von deinen anderen Geräten übernommen: ${applied.length} Einstellung(en)`);
     entries.push(...settingEntries(applied, now));
   } catch (e) {
@@ -295,7 +308,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
     for (const t of snap.tasks) {
       if (!oldTaskIds.has(t.id) && !t.submitted && (t.dueTs == null || t.dueTs > now)) {
         newTasks.push(t.dueTs != null ? `${t.name} (${t.courseName}) – fällig ${fmtBerlin(t.dueTs)}` : `${t.name} (${t.courseName})`);
-        entries.push({ kind: "neu", area: "Aufgaben", title: t.name, after: t.dueTs != null ? `fällig ${fmtBerlin(t.dueTs)}` : t.courseName, source: `Moodle · ${t.courseName}`, at: now });
+        entries.push({ kind: "neu", area: "Aufgaben", title: t.name, after: t.dueTs != null ? `fällig ${fmtBerlin(t.dueTs)}` : t.courseName, source: `Moodle · ${t.courseName}`, at: now, ref: `url:${t.url}` });
       }
     }
     const complete = new Set(snap.completeCourses);
@@ -324,7 +337,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
     for (const f of snap.files) {
       if (oldFiles.has(f.id)) continue;
       newFiles.push([f.courseName, f.filename]);
-      entries.push({ kind: "neu", area: "Dokumente", title: f.filename, after: f.section || null, source: `Moodle · ${f.courseName}`, at: now });
+      entries.push({ kind: "neu", area: "Dokumente", title: f.filename, after: f.section || null, source: `Moodle · ${f.courseName}`, at: now, ref: `file:${f.id}` });
     }
     report.taskCount = snap.tasks.length;
     report.fileCount = snap.files.length;
@@ -345,7 +358,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
       for (const t of extras) {
         if (!oldTaskIds.has(t.id) && t.dueTs != null && t.dueTs > now) {
           newTasks.push(`${t.name} – ${fmtBerlin(t.dueTs)}`);
-          entries.push({ kind: "neu", area: "Aufgaben", title: t.name, after: `fällig ${fmtBerlin(t.dueTs)}`, source: "Moodle-Kalender", at: now });
+          entries.push({ kind: "neu", area: "Aufgaben", title: t.name, after: `fällig ${fmtBerlin(t.dueTs)}`, source: "Moodle-Kalender", at: now, ref: `url:${t.url}` });
         }
       }
       report.taskCount += extras.length;
@@ -404,10 +417,15 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
   const lectureMap = new Map(lectures.map((l) => [l.uid, l]));
   const mailMap = new Map(recentMails.map((m) => [m.id, m]));
   const overrideMsgs: string[] = [];
+  const freshLinks: ChangeEntry[] = [];
   for (const o of computed) {
-    if (o.kind === "link" || oldKeys.has(`${o.lectureUid}|${o.kind}`)) continue;
+    if (oldKeys.has(`${o.lectureUid}|${o.kind}`)) continue;
     const l = lectureMap.get(o.lectureUid);
     if (!l || l.endTs < now) continue;
+    if (o.kind === "link") {
+      freshLinks.push({ kind: "neu", area: "Online-Links", title: `${l.title} (${fmtBerlin(l.startTs)})`, source: mailMap.has(o.mailId) ? "E-Mail" : "Moodle", at: now, ref: `lecture:${l.startTs}` });
+      continue;
+    }
     const source = mailMap.get(o.mailId)?.source ?? "ox";
     overrideMsgs.push(`${overrideLabel(o.kind, source)}: ${l.title} (${fmtBerlin(l.startTs)})${o.newRoom ? ` → ${o.newRoom}` : ""}`);
     entries.push({
@@ -418,6 +436,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
       after: `${overrideLabel(o.kind, source)}${o.newRoom ? ` · ${o.newRoom}` : ""}`,
       source: source === "moodle" ? "Moodle-Ankündigung" : "E-Mail",
       at: now,
+      ref: `lecture:${l.startTs}`,
     });
   }
 
@@ -444,7 +463,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
       // First run only remembers the current state, later runs report what is new.
       if (seenRaw)
         for (const c of current.filter((c) => !seen.has(c.key))) {
-          entries.push({ kind: "neu", area: "S.A.M.", title: c.title, after: c.after, source: c.source, at: now });
+          entries.push({ kind: "neu", area: /\bnoten?\b|ergebnis|bewertung/i.test(`${c.title} ${c.source}`) ? "Noten" : "S.A.M.", title: c.title, after: c.after, source: c.source, at: now });
           samMsgs.push(c.title);
         }
       await setSetting("sam_seen", JSON.stringify(current.map((c) => c.key)));
@@ -460,7 +479,15 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
   report.changes.push(...timetableChanges, ...overrideMsgs, ...newTasks.map((t) => `Neue Aufgabe: ${t}`), ...fileMsgs.map((m) => `Neue Datei: ${m}`), ...samMsgs.map((m) => `S.A.M.: ${m}`));
   report.entries = entries;
 
-  if (shouldNotify) {
+  const digest = parseDigest(await getSetting("digest"));
+  if (digest.on && !firstSync) {
+    const muted = moodleMuted(parseDual(await getSetting("dual_mode")), berlinDateKey(now));
+    const news = [...entries.filter((e) => e.area !== "Einstellungen" && !(muted && /^(Aufgaben|Dokumente)$/.test(e.area))), ...freshLinks];
+    const soon = (e: ChangeEntry) => digest.urgent && e.area === "Stundenplan" && Number(e.ref?.slice(8)) < now + 86_400;
+    if (shouldNotify) await notifyBatch("Kurzfristige Änderung", news.filter(soon).map(entryText), (n) => `${n} kurzfristige Änderungen im Stundenplan`);
+    await queueDigest(digest, news.filter((e) => !(shouldNotify && soon(e))), now, !shouldNotify);
+    await deliverDigest(digest, now, !shouldNotify);
+  } else if (shouldNotify) {
     await notifyBatch("Stundenplan geändert", timetableChanges, (n) => `${n} Änderungen im Stundenplan`);
     await notifyBatch("Hinweis aus E-Mail", overrideMsgs, (n) => `${n} Veranstaltungen mit neuen Hinweisen`);
     if (!moodleMuted(parseDual(await getSetting("dual_mode")), berlinDateKey(now))) {
@@ -472,7 +499,7 @@ async function syncInner(opts: SyncOptions): Promise<SyncReport> {
 
   // -------------------------------------------------------------- finish
   try {
-    await publishFeed(generateIcs(await lectureViews()));
+    await publishFeed(generateIcs(await lectureViews(), parseBlocks(await getSetting("time_blocks"))));
   } catch (e) {
     report.warnings.push(`Kalender-Feed: ${errText(e)}`);
   }

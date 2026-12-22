@@ -87,12 +87,12 @@ export class TransportError extends Error {
   }
 }
 
-/** Only HWR hosts may be contacted – the relay and the native layer enforce the same rule. */
+/** Only HWR hosts and the canteen menu may be contacted – the relay and the native layer enforce the same rule. */
 export function isAllowedHost(url: string): boolean {
   try {
     const u = new URL(url);
     const h = u.hostname.toLowerCase();
-    return u.protocol === "https:" && (h === "hwr-berlin.de" || h.endsWith(".hwr-berlin.de"));
+    return u.protocol === "https:" && (h === "hwr-berlin.de" || h.endsWith(".hwr-berlin.de") || h === "www.stw.berlin");
   } catch {
     return false;
   }

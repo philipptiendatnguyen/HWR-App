@@ -127,6 +127,8 @@ export interface ChangeEntry {
   after?: string | null;
   source: string;
   at: number;
+  /** Where a tap leads: "file:<id>", "lecture:<startTs>", "url:<https…>" (default: the view of `area`). */
+  ref?: string;
 }
 
 export interface SyncReport {

@@ -6,6 +6,11 @@ import MailPreview from "../components/MailPreview";
 import QuickJoin from "../components/QuickJoin";
 import ExamCrunch from "../components/ExamCrunch";
 import BvgDepartures from "../components/BvgDepartures";
+import ContinueCard from "../components/ContinueCard";
+import DigestCard from "../components/DigestCard";
+import MensaCard from "../components/MensaCard";
+import { BlockDetail, BlockRow, useBlocks } from "../components/TimeBlocks";
+import type { TimeBlock } from "../core/timeBlocks";
 import type { ViewId } from "../components/Layout";
 import { Badge, Card, EmptyState, SectionTitle } from "../components/ui";
 import { dayKey, fmtDateTime, fmtRelative, fmtShortDate, fmtTime } from "../lib/format";
@@ -21,6 +26,8 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
   const { lectures, tasks, files, report, settings } = useData();
   const now = useNow();
   const [mailInfo, setMailInfo] = useState<OverrideInfo | null>(null);
+  const blocksToday = useBlocks().blocks.filter((b) => dayKey(b.startTs) === dayKey(now));
+  const [block, setBlock] = useState<TimeBlock | null>(null);
   const [importantMails, setImportantMails] = useState<InboxItem[]>([]);
 
   useEffect(() => {
@@ -97,6 +104,14 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
             </div>
           )}
 
+          {blocksToday.length > 0 && (
+            <div className="mt-2.5 space-y-2.5">
+              {blocksToday.map((b) => (
+                <BlockRow key={b.id} block={b} lectures={today} onOpen={setBlock} />
+              ))}
+            </div>
+          )}
+          <MensaCard />
           <BvgDepartures />
 
           {changes.length > 0 && (
@@ -125,6 +140,8 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
         </div>
 
         <div>
+          <DigestCard />
+          <ContinueCard />
           {studyToday.length > 0 && (
             <>
               <SectionTitle
@@ -174,8 +191,8 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
                   >
                     <Mail className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">{i.mail.subject || "(ohne Betreff)"}</div>
-                      <div className="truncate text-xs text-slate-500 dark:text-neutral-400">
+                      <div className="private truncate font-medium">{i.mail.subject || "(ohne Betreff)"}</div>
+                      <div className="private truncate text-xs text-slate-500 dark:text-neutral-400">
                         {i.mail.sender} · {i.tldr[0] ?? i.reason}
                       </div>
                     </div>
@@ -252,6 +269,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
         </div>
       </div>
 
+      <BlockDetail block={block} onClose={() => setBlock(null)} />
       <MailPreview info={mailInfo} onClose={() => setMailInfo(null)} />
     </div>
   );

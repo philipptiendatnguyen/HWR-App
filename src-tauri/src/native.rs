@@ -108,12 +108,12 @@ impl NativeState {
     }
 }
 
-/// Only https://*.hwr-berlin.de – same rule as the web relay and src/core/transport/types.ts.
+/// Only https://*.hwr-berlin.de and the canteen menu (www.stw.berlin) – same rule as the web relay and src/core/transport/types.ts.
 pub fn is_allowed_host(url: &str) -> bool {
     match url::Url::parse(url) {
         Ok(u) => {
             let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
-            u.scheme() == "https" && (host == "hwr-berlin.de" || host.ends_with(".hwr-berlin.de"))
+            u.scheme() == "https" && (host == "hwr-berlin.de" || host.ends_with(".hwr-berlin.de") || host == "www.stw.berlin")
         }
         Err(_) => false,
     }

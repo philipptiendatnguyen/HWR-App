@@ -57,7 +57,7 @@ export interface CourtyardDef {
   z: number;
   w: number;
   d: number;
-  kind: "plaza" | "garden";
+  kind: "plaza" | "garden" | "parking";
   amenities: string[];
   neighbors: string[];
   trees: Array<[number, number]>;
@@ -67,6 +67,8 @@ export interface CampusLayout3D {
   id: CampusId;
   name: string;
   streetLabel: string;
+  /** Metres per layout unit. */
+  unit: number;
   buildings: BuildingDef[];
   courtyards: CourtyardDef[];
 }
@@ -89,180 +91,98 @@ export interface CampusState3D {
 }
 
 export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
+  // Room area per house in metres inside the real footprint (campusGeo.json); functions: HWR campus plan.
   lichtenberg: {
     id: "lichtenberg",
     name: "Campus Lichtenberg",
     streetLabel: "Alt-Friedrichsfelde 60",
+    unit: 1,
     buildings: [
       {
         id: "cl-h1",
         house: "1",
         name: "Haus 1",
-        subtitle: "Hörsäle & Seminarräume",
-        x: -10.5,
-        z: 1.5,
-        w: 6.2,
-        d: 8.6,
-        floors: 4,
+        subtitle: "Audimax, Cafeteria, Seminar- und Fachbereichsbüros",
+        x: 48,
+        z: -82,
+        w: 148,
+        d: 11,
+        floors: 7,
         printers: [],
-        seedRooms: [
-          { code: "1.001", floor: 0 },
-          { code: "1.002", floor: 0 },
-          { code: "1.101", floor: 1 },
-          { code: "1.102", floor: 1 },
-          { code: "1.201", floor: 2 },
-          { code: "1.202", floor: 2 },
-          { code: "1.301", floor: 3 },
-        ],
+        seedRooms: [{ code: "Cafeteria", floor: 0, isFacility: true, note: "Mensa-Backshop im Nordanbau" }],
       },
+      { id: "cl-h3", house: "3", name: "Haus 3", subtitle: "Lern- und Seminarräume", x: -29, z: -14, w: 11, d: 28, floors: 7, printers: [], seedRooms: [] },
       {
         id: "cl-h5",
         house: "5",
         name: "Haus 5",
-        subtitle: "Seminarräume & FollowMe",
-        x: 6.8,
-        z: 2.0,
-        w: 6.4,
-        d: 8.2,
+        subtitle: "Verwaltungsbüros & FollowMe",
+        x: -63.1,
+        z: 108.2,
+        w: 23,
+        d: 21,
         floors: 5,
         printers: ["Raum 5.4005"],
-        seedRooms: [
-          { code: "5.0001", floor: 0 },
-          { code: "5.1001", floor: 1 },
-          { code: "5.2001", floor: 2 },
-          { code: "5.3001", floor: 3 },
-          { code: "5.4001", floor: 4 },
-          { code: "5.4005", floor: 4, isPrinter: true, note: "FollowMe-Drucker" },
-        ],
+        seedRooms: [{ code: "5.4005", floor: 4, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
       },
       {
         id: "cl-h6a",
         house: "6A",
         name: "Haus 6A",
-        subtitle: "Seminarräume & FollowMe",
-        x: -10.2,
-        z: -7.2,
-        w: 5.8,
-        d: 5.2,
+        subtitle: "Seminar- und Fachbereichsbüros, IT-Technik",
+        x: 40.3,
+        z: -26.6,
+        w: 74,
+        d: 13,
         floors: 5,
         printers: ["Raum 6A.409"],
-        seedRooms: [
-          { code: "6A.001", floor: 0 },
-          { code: "6A.101", floor: 1 },
-          { code: "6A.201", floor: 2 },
-          { code: "6A.301", floor: 3 },
-          { code: "6A.401", floor: 4 },
-          { code: "6A.409", floor: 4, isPrinter: true, note: "FollowMe-Drucker" },
-        ],
+        seedRooms: [{ code: "6A.409", floor: 4, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
       },
-      {
-        id: "cl-h6b",
-        house: "6B",
-        name: "Haus 6B · Bibliothek",
-        subtitle: "Bibliothek, Lernräume & Drucker",
-        x: -1.8,
-        z: -7.4,
-        w: 6.8,
-        d: 5.2,
-        floors: 4,
-        printers: ["Bibliothek, Haus 6B"],
-        seedRooms: [
-          { code: "6B.0.01", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" },
-          { code: "6B.1.01", floor: 1 },
-          { code: "6B.2.01", floor: 2 },
-          { code: "6B.2.02", floor: 2 },
-          { code: "6B.3.01", floor: 3 },
-        ],
-      },
+      { id: "cl-h6b", house: "6B", name: "Haus 6B", subtitle: "PC-Pools & technische Labore", x: 40.4, z: 11.5, w: 74, d: 13, floors: 5, printers: [], seedRooms: [] },
       {
         id: "cl-h6c",
         house: "6C",
-        name: "Haus 6C",
-        subtitle: "Seminarräume & PC-Pools",
-        x: 6.8,
-        z: -7.2,
-        w: 6.2,
-        d: 5.2,
-        floors: 4,
-        printers: [],
-        seedRooms: [
-          { code: "6C.0.01", floor: 0 },
-          { code: "6C.1.01", floor: 1 },
-          { code: "6C.2.01", floor: 2 },
-          { code: "6C.3.01", floor: 3 },
-        ],
-      },
-      {
-        id: "cl-mensa",
-        house: "Mensa",
-        name: "Mensa & Cafeteria",
-        subtitle: "Verpflegung & Aufenthalt",
-        x: -1.8,
-        z: 6.8,
-        w: 6.4,
-        d: 3.8,
-        floors: 2,
-        printers: [],
+        name: "Haus 6C · Bibliothek",
+        subtitle: "Hochschulbibliothek",
+        x: 12.1,
+        z: 61.4,
+        w: 17,
+        d: 32,
+        floors: 3,
+        printers: ["Bibliothek"],
         facilityOnly: true,
-        seedRooms: [
-          { code: "Mensa EG", floor: 0, isFacility: true, note: "Speisesaal & Ausgabe" },
-          { code: "Cafeteria", floor: 1, isFacility: true, note: "Kaffee & Snacks" },
-        ],
+        seedRooms: [{ code: "Bibliothek", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" }],
       },
+      { id: "cl-h14", house: "14", name: "Haus 14", subtitle: "Seminar- und Fachbereichsbüros", x: 241.1, z: -127.5, w: 10, d: 40, floors: 2, printers: [], seedRooms: [] },
     ],
     courtyards: [
       {
-        id: "hof-cl-sued",
-        name: "Innenhof Süd (Campusplatz)",
-        subtitle: "Zentraler Hof zwischen Haus 1, 5 und 6B",
-        description: "Begrünter Hauptplatz im Herzen des Campus Lichtenberg mit Sitzgruppen und kurzen Wegen in alle Häuser.",
-        x: -1.8,
-        z: 0.8,
-        w: 8.8,
-        d: 6.2,
+        id: "hof-cl-gruen",
+        name: "Grüner Hof",
+        subtitle: "Zwischen Haus 6B und Haus 6C",
+        description: "Begrünter Innenhof südlich von Haus 6B mit Tischtennisplatten; barrierefreier Südeingang zu Haus 6B.",
+        x: 49,
+        z: 52,
+        w: 50,
+        d: 57,
         kind: "garden",
-        amenities: ["Sitzbänke", "Grünfläche", "eduroam", "Fahrradständer"],
-        neighbors: ["cl-h1", "cl-h5", "cl-h6b", "cl-mensa"],
-        trees: [
-          [-4.8, -0.8],
-          [1.2, -0.8],
-          [-4.5, 2.4],
-          [1.0, 2.4],
-        ],
+        amenities: ["Grünfläche", "Tischtennis"],
+        neighbors: ["cl-h6b", "cl-h6c"],
+        trees: [],
       },
       {
-        id: "hof-cl-nord",
-        name: "Innenhof Nord",
-        subtitle: "Ruhige Zone zwischen Haus 6A, 6B und 6C",
-        description: "Geschützter Außenbereich direkt vor der Bibliothek (Haus 6B) – ideal für kurze Pausen zwischen Vorlesungen.",
-        x: -1.8,
-        z: -3.6,
-        w: 14.2,
-        d: 2.0,
-        kind: "plaza",
-        amenities: ["Bibliothekszugang", "Ruhige Sitzplätze", "eduroam"],
-        neighbors: ["cl-h6a", "cl-h6b", "cl-h6c"],
-        trees: [
-          [-6.2, -3.6],
-          [2.8, -3.6],
-        ],
-      },
-      {
-        id: "hof-cl-mensa",
-        name: "Mensa-Vorplatz",
-        subtitle: "Zugang Alt-Friedrichsfelde · U5/S-Bahn",
-        description: "Eingangsplatz an der Straße Alt-Friedrichsfelde mit Außenterrasse der Mensa und Fahrradstellplätzen.",
-        x: -1.8,
-        z: 10.2,
-        w: 12.0,
-        d: 2.2,
-        kind: "plaza",
-        amenities: ["Haupteingang", "Außenterrasse", "Fahrradständer"],
-        neighbors: ["cl-mensa", "cl-h1", "cl-h5"],
-        trees: [
-          [-6.6, 10.2],
-          [3.0, 10.2],
-        ],
+        id: "hof-cl-parkplatz",
+        name: "Parkplatz P",
+        subtitle: "Nordöstlich von Haus 1, Zufahrt Gensinger Straße",
+        description: "Zwei Parkflächen mit zusammen rund 147 Stellplätzen; die nördliche ist gebührenpflichtig.",
+        x: 154,
+        z: -124,
+        w: 95,
+        d: 42,
+        kind: "parking",
+        amenities: ["ca. 147 Stellplätze", "3 Behindertenparkplätze"],
+        neighbors: ["cl-h1", "cl-h14"],
+        trees: [],
       },
     ],
   },
@@ -270,6 +190,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
     id: "schoeneberg",
     name: "Campus Schöneberg",
     streetLabel: "Badensche Straße 52",
+    unit: 6,
     buildings: [
       {
         id: "cs-ha",
@@ -282,12 +203,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
         d: 7.4,
         floors: 4,
         printers: ["Bibliothek, Haus A"],
-        seedRooms: [
-          { code: "A 0.01", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" },
-          { code: "A 1.01", floor: 1 },
-          { code: "A 2.01", floor: 2 },
-          { code: "A 3.01", floor: 3 },
-        ],
+        seedRooms: [{ code: "Bibliothek", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" }],
       },
       {
         id: "cs-hb",
@@ -300,15 +216,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
         d: 5.0,
         floors: 6,
         printers: ["Raum B 1.41"],
-        seedRooms: [
-          { code: "B 0.01", floor: 0 },
-          { code: "B 1.01", floor: 1 },
-          { code: "B 1.41", floor: 1, isPrinter: true, note: "FollowMe-Drucker" },
-          { code: "B 2.01", floor: 2 },
-          { code: "B 3.01", floor: 3 },
-          { code: "B 4.01", floor: 4 },
-          { code: "B 5.01", floor: 5 },
-        ],
+        seedRooms: [{ code: "B 1.41", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
       },
       {
         id: "cs-hc",
@@ -321,12 +229,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
         d: 7.0,
         floors: 4,
         printers: ["1. OG (BPS)"],
-        seedRooms: [
-          { code: "C 0.01", floor: 0 },
-          { code: "C 1.01", floor: 1, isPrinter: true, note: "1. OG FollowMe-Drucker" },
-          { code: "C 2.01", floor: 2 },
-          { code: "C 3.01", floor: 3 },
-        ],
+        seedRooms: [{ code: "1. OG (BPS)", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
       },
       {
         id: "cs-hd",
@@ -339,12 +242,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
         d: 5.0,
         floors: 4,
         printers: [],
-        seedRooms: [
-          { code: "D 0.01", floor: 0 },
-          { code: "D 1.01", floor: 1 },
-          { code: "D 2.01", floor: 2 },
-          { code: "D 3.01", floor: 3 },
-        ],
+        seedRooms: [],
       },
       {
         id: "cs-he",
@@ -357,11 +255,7 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
         d: 4.4,
         floors: 3,
         printers: ["Pförtner (E1.09)"],
-        seedRooms: [
-          { code: "E 0.01", floor: 0, isFacility: true, note: "Empfang / Zugang" },
-          { code: "E 1.09", floor: 1, isPrinter: true, note: "FollowMe-Drucker beim Pförtner" },
-          { code: "E 2.01", floor: 2 },
-        ],
+        seedRooms: [{ code: "E 1.09", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker beim Pförtner" }],
       },
     ],
     courtyards: [
@@ -412,7 +306,7 @@ function parseFloorIndex(floorLabel: string | null): number {
   return m ? Math.max(0, Number(m[1])) : 0;
 }
 
-function matchBuilding(layout: CampusLayout3D, house: string | null): BuildingDef {
+function matchBuilding(layout: CampusLayout3D, house: string | null): BuildingDef | null {
   if (house) {
     const clean = house.trim().toUpperCase();
     const hit = layout.buildings.find((b) => b.house.toUpperCase() === clean);
@@ -420,7 +314,7 @@ function matchBuilding(layout: CampusLayout3D, house: string | null): BuildingDe
     const prefix = layout.buildings.find((b) => clean.startsWith(b.house.toUpperCase()));
     if (prefix) return prefix;
   }
-  return layout.buildings[0];
+  return null;
 }
 
 function sameRoomCode(a: string, b: string): boolean {
@@ -438,6 +332,8 @@ export function computeCampusState(
   lectures: LectureView[],
   weekday: number,
   minute: number,
+  /** S.A.M. directory loaded? The own timetable alone cannot tell whether a room is free. */
+  vvzLoaded = true,
 ): CampusState3D {
   const layout = CAMPUS_LAYOUTS[campusId];
   const ownToday = lectures.filter((l) => l.effectiveRoom && !l.effectiveOnline && !l.effectiveCancelled && weekdayOfKey(berlinDateKey(l.startTs)) === weekday);
@@ -488,6 +384,7 @@ export function computeCampusState(
     if (!info.campus && !info.house) return null;
 
     const building = matchBuilding(layout, info.house);
+    if (!building) return null;
     const floor = Math.min(6, parseFloorIndex(info.floor));
     if (floor + 1 > (floorCap.get(building.id) ?? building.floors)) {
       floorCap.set(building.id, floor + 1);
@@ -548,13 +445,13 @@ export function computeCampusState(
     const floor = Number(floorStr);
     const b = buildingById.get(buildingId)!;
     const count = group.length;
-    const cols = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(count * (b.w / Math.max(1, b.d))))));
+    const cols = Math.max(1, Math.min(14, Math.ceil(Math.sqrt(count * (b.w / Math.max(1, b.d))))));
     const rows = Math.max(1, Math.ceil(count / cols));
-    const padX = 0.45;
-    const padZ = 0.45;
-    const gap = 0.28;
-    const cellW = Math.max(0.7, (b.w - padX * 2 - gap * (cols - 1)) / cols);
-    const cellD = Math.max(0.7, (b.d - padZ * 2 - gap * (rows - 1)) / rows);
+    const padX = 0.07 * Math.min(b.w, b.d);
+    const padZ = padX;
+    const gap = 0.05 * Math.min(b.w, b.d);
+    const cellW = (b.w - padX * 2 - gap * (cols - 1)) / cols;
+    const cellD = (b.d - padZ * 2 - gap * (rows - 1)) / rows;
 
     group.sort((a, z) => a.code.localeCompare(z.code, "de", { numeric: true }));
 
@@ -578,9 +475,9 @@ export function computeCampusState(
         status = "occupied";
       } else if (next?.isMine && next.from - minute <= 30) {
         status = "mine";
-      } else if (freeMin !== null && freeMin < 30) {
+      } else if (vvzLoaded && freeMin !== null && freeMin < 30) {
         status = "soon";
-      } else if (hasOccupancyData) {
+      } else if (vvzLoaded && hasOccupancyData) {
         status = "free";
       } else {
         status = "unknown";

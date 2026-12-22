@@ -239,6 +239,9 @@ export interface Assignment {
   maxFiles: number;
   fileTypes: string;
   drafts: boolean;
+  /** Upload limit per file; null = unknown (course limit applies). */
+  maxBytes: number | null;
+  team: boolean;
 }
 
 export interface SubmissionStatus {
@@ -247,6 +250,10 @@ export interface SubmissionStatus {
   grade: string | null;
   canSubmit: boolean;
   timeModified: number | null;
+  /** Group submissions: group name, "" = in no group, null = unknown / no group submission. */
+  group: string | null;
+  /** Members who still have to confirm. */
+  waiting: number;
 }
 
 export async function assignments(courseIds: number[]): Promise<Assignment[]> {
@@ -269,6 +276,8 @@ export async function assignments(courseIds: number[]): Promise<Assignment[]> {
         maxFiles: num(cfg("file", "maxfilesubmissions")) ?? 1,
         fileTypes: str(cfg("file", "filetypeslist")),
         drafts: num(a.submissiondrafts) === 1,
+        maxBytes: num(cfg("file", "maxsubmissionsizebytes")) || null,
+        team: num(a.teamsubmission) === 1,
       });
     }
   }
@@ -277,6 +286,12 @@ export async function assignments(courseIds: number[]): Promise<Assignment[]> {
 
 const STATUS_DE: Record<string, string> = { new: "Keine Abgabe", draft: "Entwurf", submitted: "Abgegeben", reopened: "Wieder geöffnet" };
 const GRADING_DE: Record<string, string> = { notgraded: "Nicht bewertet", graded: "Bewertet", released: "Bewertet" };
+
+/** Name of one of the user's groups; falls back to its number. */
+async function groupName(id: number): Promise<string> {
+  const r: Json = await moodleCall("core_group_get_course_user_groups", {}).catch(() => null);
+  return str(((r?.groups as Json[]) ?? []).find((g) => num(g.id) === id)?.name) || `Nr. ${id}`;
+}
 
 export async function submissionStatus(assignId: number): Promise<SubmissionStatus> {
   const r: Json = await moodleCall("mod_assign_get_submission_status", { assignid: assignId });
@@ -287,6 +302,8 @@ export async function submissionStatus(assignId: number): Promise<SubmissionStat
     grade: str(r?.feedback?.gradefordisplay) ? plain(str(r.feedback.gradefordisplay)) : null,
     canSubmit: !!(r?.lastattempt?.cansubmit || r?.lastattempt?.canedit),
     timeModified: num(sub?.timemodified),
+    group: r?.lastattempt?.teamsubmission || r?.lastattempt?.submissiongroup != null ? (num(r?.lastattempt?.submissiongroup) ? await groupName(num(r.lastattempt.submissiongroup)!) : "") : null,
+    waiting: ((r?.lastattempt?.submissiongroupmemberswhoneedtosubmit as Json[]) ?? []).length,
   };
 }
 

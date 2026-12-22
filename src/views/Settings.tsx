@@ -9,6 +9,8 @@ import TimetableImport from "../components/TimetableImport";
 import type { TimetableSource } from "../lib/api";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, SectionTitle, cx, inputClass } from "../components/ui";
+import { parseDigest, type DigestConfig } from "../core/digest";
+import { setPrivacy, usePrivacy } from "../lib/privacy";
 import { notificationsAllowed, requestNotificationPermission } from "../core/notify";
 import { api, errorMessage } from "../lib/api";
 import { fmtDateTime } from "../lib/format";
@@ -43,6 +45,41 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
   );
 }
 
+function DigestRows({ value, onChange }: { value: string | undefined; onChange: (v: string) => void }) {
+  const cfg = parseDigest(value);
+  const save = (patch: Partial<DigestConfig>) => onChange(JSON.stringify({ ...cfg, ...patch }));
+  return (
+    <>
+      <Row label="Smart-Digest" hint="Raumwechsel, Ausfälle, Dateien, Online-Links und Noten gebündelt statt einzeln">
+        <div className="flex sm:justify-end">
+          <Toggle checked={cfg.on} onChange={(on) => save({ on })} />
+        </div>
+      </Row>
+      {cfg.on && (
+        <>
+          <Row label="Digest-Zeiten" hint="Leer lassen, um einen der beiden abzuschalten">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-xs text-slate-500">
+                Morgens
+                <input type="time" className={inputClass} value={cfg.morning} onChange={(e) => save({ morning: e.target.value })} />
+              </label>
+              <label className="text-xs text-slate-500">
+                Abends
+                <input type="time" className={inputClass} value={cfg.evening} onChange={(e) => save({ evening: e.target.value })} />
+              </label>
+            </div>
+          </Row>
+          <Row label="Dringendes sofort melden" hint="Änderungen an Vorlesungen der nächsten 24 Stunden">
+            <div className="flex sm:justify-end">
+              <Toggle checked={cfg.urgent} onChange={(urgent) => save({ urgent })} />
+            </div>
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
+
 export default function SettingsView({ username, onLoggedOut }: { username: string | null; onLoggedOut: () => void }) {
   const { settings, updateSetting, sync, syncing, report, showToast } = useData();
   const [source, setSource] = useState<TimetableSource | null>(null);
@@ -58,6 +95,7 @@ export default function SettingsView({ username, onLoggedOut }: { username: stri
   const [notifyPermission, setNotifyPermission] = useState<boolean | null>(null);
   const [autostart, setAutostart] = useState(true);
   const [checking, setChecking] = useState(false);
+  const privacy = usePrivacy();
 
   useEffect(() => {
     api.timetableSource().then(setSource).catch(() => setSource(null));
@@ -170,7 +208,7 @@ export default function SettingsView({ username, onLoggedOut }: { username: stri
                 : "Gespeichert im Windows-Anmeldeinformationsspeicher"
           }
         >
-          <div className="text-sm font-medium sm:text-right">{username ?? "–"}</div>
+          <div className="private text-sm font-medium sm:text-right">{username ?? "–"}</div>
         </Row>
         <MoodleTokenSettings />
         <Row label="S.A.M.-Benutzername" hint="Nur nötig, wenn er vom HWR-Login abweicht (Kennwort wird übernommen)">
@@ -247,6 +285,7 @@ export default function SettingsView({ username, onLoggedOut }: { username: stri
             <Toggle checked={(settings.notify_enabled ?? "1") === "1"} onChange={(v) => change("notify_enabled", v ? "1" : "0")} />
           </div>
         </Row>
+        <DigestRows value={settings.digest} onChange={(v) => change("digest", v)} />
         <Row label="Jetzt synchronisieren" hint={settings.last_sync ? `Zuletzt: ${fmtDateTime(Number(settings.last_sync))}` : undefined}>
           <Button className="w-full" onClick={() => sync()} disabled={syncing}>
             <RefreshCw className={cx("h-4 w-4", syncing && "animate-spin")} /> Synchronisieren
@@ -448,7 +487,32 @@ export default function SettingsView({ username, onLoggedOut }: { username: stri
             <option value="system">Wie System</option>
             <option value="light">Hell</option>
             <option value="dark">Dunkel</option>
+            <option value="oled">OLED-Schwarz</option>
           </select>
+        </Row>
+        <Row label="Akzentfarbe">
+          <div className="flex gap-2">
+            {([["blue", "Blau", "#155dfc"], ["red", "HWR-Rot", "#d50c2f"]] as const).map(([id, label, color]) => (
+              <Button key={id} aria-pressed={(settings.accent ?? "blue") === id} className={cx("flex-1", (settings.accent ?? "blue") === id && "ring-2 ring-blue-600")} onClick={() => change("accent", id)}>
+                <span className="h-4 w-4 rounded-full" style={{ background: color }} /> {label}
+              </Button>
+            ))}
+          </div>
+        </Row>
+        <Row label="Schriftgröße" hint="„Wie System“ folgt der Textgröße deines Geräts">
+          <select className={inputClass} value={settings.font_scale ?? "system"} onChange={(e) => change("font_scale", e.target.value)}>
+            <option value="system">Wie System</option>
+            <option value="0.9">Klein</option>
+            <option value="1">Standard</option>
+            <option value="1.15">Groß</option>
+            <option value="1.3">Sehr groß</option>
+            <option value="1.5">Maximal</option>
+          </select>
+        </Row>
+        <Row label="Privacy-Modus" hint="Macht Matrikelnummer, E-Mail, Noten, Finanzstatus und Nachrichten unkenntlich (auch per Strg/Cmd + K)">
+          <div className="flex sm:justify-end">
+            <Toggle checked={privacy} onChange={setPrivacy} />
+          </div>
         </Row>
       </Card>
 

@@ -28,6 +28,8 @@ export interface StudyTopic {
   /** Search phrase for learning videos. */
   query: string;
   videos: VideoLink[];
+  /** Minutes already booked by the learning timer. */
+  timedMin?: number;
 }
 
 export interface StudyPlan {

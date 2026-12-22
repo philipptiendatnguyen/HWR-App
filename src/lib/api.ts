@@ -1,6 +1,8 @@
 // UI-facing facade over the shared core. Every call works identically in the browser/PWA,
 // the Windows app and the iOS app – only the transport underneath differs.
 
+import { parseBlocks } from "../core/timeBlocks";
+import { trackJob } from "./jobs";
 import { invoke } from "@tauri-apps/api/core";
 import { checkLiveLink } from "../core/liveLinks";
 import { assignments, bbbJoinUrl, bbbStatus, courseDetail, discussionPosts, forumDiscussions, newDiscussion, pageContent, participants, replyToPost, submissionStatus, submitAssignment, quizQuestions, conversations, conversationMessages, sendMessage, unreadMessages } from "../core/moodleCourse";
@@ -92,6 +94,17 @@ const EDITABLE = new Set([
   "mail_drafts",
   "silent_mode",
   "ai_local",
+  "accent",
+  "font_scale",
+  "mensa_prefs",
+  "digest",
+  "resume_pdf",
+  "resume_course",
+  "resume_draft",
+  "resume_timer",
+  "time_blocks",
+  "name_schemes",
+  "submission_versions",
 ]);
 
 /** Large values that the settings snapshot for the UI leaves out. */
@@ -106,6 +119,11 @@ export interface TimetableSource {
   label: string;
   filter: string[];
 }
+
+type Tail<T extends unknown[]> = T extends [unknown, ...infer R] ? R : never;
+
+/** Download (or offline copy) that shows up in the status pill. */
+const cachedJob = async (id: string) => trackJob("download", (await db.files.get(id))?.filename ?? "Datei", () => ensureCached(id));
 
 export const api = {
   mode: (): "native" | "capacitor" | "web" => transport().kind,
@@ -134,7 +152,7 @@ export const api = {
   },
   /** Compose: prepared reply/forward, send or save as draft, sent folder. */
   mailPrepare: (id: string, kind: "reply" | "replyall" | "forward") => oxPrepare(id, kind),
-  mailSend: (m: OutgoingMail, draft = false) => oxSend(m, draft),
+  mailSend: (m: OutgoingMail, draft = false) => (m.files?.length ? trackJob("upload", `Mail-Anhang: ${m.files.map((f) => f.name).join(", ")}`, () => oxSend(m, draft)) : oxSend(m, draft)),
   mailSent: () => oxSent(),
   /** All cached mails (Webmail/IMAP and Moodle announcements). */
   mails: async (): Promise<MailItem[]> => db.mails.toArray(),
@@ -148,11 +166,11 @@ export const api = {
   },
 
   /** Caches the file offline and returns the updated record. */
-  downloadFile: async (id: string): Promise<FileItem> => (await ensureCached(id)).file,
+  downloadFile: async (id: string): Promise<FileItem> => (await cachedJob(id)).file,
   removeOffline: removeCached,
   /** Object URL for previews (revoke when done). */
   fileObjectUrl: async (id: string): Promise<{ file: FileItem; url: string; blob: Blob }> => {
-    const { file, blob } = await ensureCached(id);
+    const { file, blob } = await cachedJob(id);
     // Viewers (iOS especially) need the real MIME type; cached blobs may have none.
     const type = blob.type && blob.type !== "application/octet-stream" ? blob.type : file.mimetype || "application/octet-stream";
     const typed = blob.type === type ? blob : new Blob([blob], { type });
@@ -160,7 +178,7 @@ export const api = {
   },
   openWithSystem,
   exportFile: async (id: string): Promise<SaveResult | null> => {
-    const { file, blob } = await ensureCached(id);
+    const { file, blob } = await cachedJob(id);
     return saveBlob(blob, file.filename);
   },
   exportEach: saveEach,
@@ -173,14 +191,15 @@ export const api = {
   },
 
   exportCalendar: async (): Promise<SaveResult | null> => {
-    const ics = generateIcs(await lectureViews());
+    const ics = generateIcs(await lectureViews(), parseBlocks(await getSetting("time_blocks")));
     return saveBlob(new Blob([ics], { type: "text/calendar" }), "HWR-Stundenplan.ics", "Kalender");
   },
+  saveIcs: (ics: string, name: string): Promise<SaveResult | null> => saveBlob(new Blob([ics], { type: "text/calendar" }), name, "Kalender"),
   calendarFeedUrl: feedUrl,
   setWebFeed: async (enabled: boolean): Promise<string | null> => {
     if (enabled) {
       await setSetting("web_feed_enabled", "1");
-      await publishFeed(generateIcs(await lectureViews()));
+      await publishFeed(generateIcs(await lectureViews(), parseBlocks(await getSetting("time_blocks"))));
     } else {
       await deleteSetting("web_feed_enabled");
       await deleteWebFeed();
@@ -411,7 +430,7 @@ export const api = {
     participants,
     assignments,
     submissionStatus,
-    submit: submitAssignment,
+    submit: (a: Parameters<typeof submitAssignment>[0] & { name?: string }, ...rest: Tail<Parameters<typeof submitAssignment>>) => trackJob("upload", `Abgabe: ${a.name ?? "Aufgabe"}`, () => submitAssignment(a, ...rest)),
     quizQuestions,
     conversations,
     messages: conversationMessages,

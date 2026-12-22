@@ -30,7 +30,7 @@ export default function MailPreview({ info, onClose }: { info: OverrideInfo | nu
       title={
         <span className="flex items-center gap-2">
           {isMoodle ? <Megaphone className="h-4 w-4 text-purple-500" /> : <Mail className="h-4 w-4 text-blue-500" />}
-          <span className="truncate">{info?.subject || "Nachricht"}</span>
+          <span className="private truncate">{info?.subject || "Nachricht"}</span>
         </span>
       }
     >
@@ -40,7 +40,7 @@ export default function MailPreview({ info, onClose }: { info: OverrideInfo | nu
             <Badge tone={info.kind === "cancelled" ? "red" : info.kind === "room" ? "amber" : info.kind === "moved" ? "purple" : "blue"}>
               {info.label}
             </Badge>
-            <span>{info.sender}</span>
+            <span className="private">{info.sender}</span>
             <span>·</span>
             <span>{fmtDateTime(info.receivedTs)}</span>
             {mail?.courseName && (
@@ -51,14 +51,14 @@ export default function MailPreview({ info, onClose }: { info: OverrideInfo | nu
             )}
           </div>
           {info.snippet && (
-            <blockquote className="rounded-xl border-l-4 border-amber-400 bg-amber-400/10 px-3 py-2 text-sm">
+            <blockquote className="private rounded-xl border-l-4 border-amber-400 bg-amber-400/10 px-3 py-2 text-sm">
               {info.snippet}
             </blockquote>
           )}
           {error && <div className="text-sm text-red-600">{error}</div>}
           {!mail && !error && <Loader2 className="h-5 w-5 animate-spin text-slate-400" />}
           {mail && (
-            <div className="rounded-xl bg-white/50 p-4 dark:bg-white/5">
+            <div className="private rounded-xl bg-white/50 p-4 dark:bg-white/5">
               <MailBody mail={mail} />
             </div>
           )}

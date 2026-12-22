@@ -15,9 +15,13 @@ import {
   Square,
   Star,
   Target,
+  Timer,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import { useStudyTimer } from "../components/ContinueCard";
+import { SlotPicker } from "../components/TimeBlocks";
+import type { DragSource } from "../lib/blockDrag";
 import { addMinutes } from "../lib/studyLog";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Card, EmptyState, Modal, Segmented, cx, inputClass } from "../components/ui";
@@ -138,6 +142,8 @@ export default function StudyPlanView() {
   const [videoBusy, setVideoBusy] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<"themen" | "zeitplan">("themen");
   const [newTopic, setNewTopic] = useState("");
+  const [pick, setPick] = useState<DragSource | null>(null);
+  const timer = useStudyTimer();
 
   useEffect(() => {
     api.exams().then(setExams).catch(() => undefined);
@@ -533,7 +539,7 @@ export default function StudyPlanView() {
               onClick={() => {
                 void updateTopic(p, { ...t, done: !t.done });
                 // Finished topic counts as learning time (statistics / streaks); undo removes it again.
-                void updateSetting("study_log", addMinutes(settings.study_log, (t.done ? -1 : 1) * t.hours * 60));
+                void updateSetting("study_log", addMinutes(settings.study_log, (t.done ? -1 : 1) * Math.max(0, t.hours * 60 - (t.timedMin ?? 0))));
               }}
               className="mt-0.5 text-slate-400"
               aria-label="Erledigt"
@@ -593,6 +599,9 @@ export default function StudyPlanView() {
                 <button className="rounded p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30" disabled={i === p.topics.length - 1} onClick={() => moveTopic(p, t.id, 1)} title="Nach unten">
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
+                <button className={cx("rounded p-1 hover:text-blue-600", timer.isOn(p.id, t.id) ? "text-green-600" : "text-slate-400")} title={timer.isOn(p.id, t.id) ? "Lern-Timer stoppen" : "Lern-Timer starten"} onClick={() => void timer.toggle({ planId: p.id, topicId: t.id, title: t.title })}>
+                  <Timer className="h-3.5 w-3.5" />
+                </button>
                 <button className="rounded p-1 text-slate-400 hover:text-blue-600" title="Videos suchen" onClick={() => fetchVideos(p, [t])} disabled={videoBusy != null}>
                   {videoBusy === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CirclePlay className="h-3.5 w-3.5" />}
                 </button>
@@ -638,6 +647,11 @@ export default function StudyPlanView() {
               <div key={i} className="flex items-baseline gap-2 text-sm">
                 <span className="w-14 shrink-0 text-xs tabular-nums text-slate-500">{fmtHours(s.hours)}</span>
                 <span title={s.title} className={cx("min-w-0 truncate", s.kind === "wiederholung" && "text-purple-700 dark:text-purple-300", s.kind === "puffer" && "text-slate-400")}>{s.title}</span>
+                {s.kind !== "puffer" && (
+                  <button className="ml-auto shrink-0 self-center rounded-lg p-1 text-slate-400 hover:bg-slate-900/5 dark:hover:bg-white/10" aria-label={`${s.title} im Stundenplan einplanen`} title="Im Stundenplan einplanen" onClick={() => setPick({ key: `${d.date}:${i}`, planId: p.id, topicId: s.topicId, title: s.title, plan: p.title, seconds: s.hours * 3600 })}>
+                    <CalendarPlus className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -737,6 +751,7 @@ export default function StudyPlanView() {
         </div>
       )}
       {form}
+      <SlotPicker session={pick} fromDay={today} onClose={() => setPick(null)} />
     </div>
   );
 }

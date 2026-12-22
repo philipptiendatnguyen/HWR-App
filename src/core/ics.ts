@@ -1,6 +1,7 @@
 // RFC 5545 reader/writer for timetable feeds: line unfolding, TZID / UTC / all-day values,
 // DURATION, RRULE (DAILY, WEEKLY+BYDAY, MONTHLY), EXDATE, RECURRENCE-ID, STATUS:CANCELLED.
 
+import type { TimeBlock } from "./timeBlocks";
 import type { LectureView } from "./types";
 import { BERLIN, validTimeZone, zonedParts, zonedToUtc } from "./util";
 
@@ -357,7 +358,7 @@ function fmtUtc(ts: number): string {
 const sourceLabel = (s: string) => (s === "moodle" ? "Moodle" : "E-Mail");
 
 /** Calendar that reflects the email-adjusted status of every lecture. */
-export function generateIcs(views: LectureView[]): string {
+export function generateIcs(views: LectureView[], blocks: TimeBlock[] = []): string {
   let out = "";
   for (const l of [
     "BEGIN:VCALENDAR",
@@ -402,6 +403,9 @@ export function generateIcs(views: LectureView[]): string {
     if (v.meetingLink) out += foldLine(`URL:${v.meetingLink}`);
     out += foldLine(v.effectiveCancelled ? "STATUS:CANCELLED" : "STATUS:CONFIRMED");
     out += foldLine("END:VEVENT");
+  }
+  for (const b of blocks) {
+    for (const l of ["BEGIN:VEVENT", `UID:lernblock-${b.id}@unimanager`, `DTSTAMP:${stamp}`, `DTSTART:${fmtUtc(b.startTs)}`, `DTEND:${fmtUtc(b.endTs)}`, `SUMMARY:${escapeIcsText(`Lernen: ${b.title}`)}`, `DESCRIPTION:${escapeIcsText(b.plan)}`, "CATEGORIES:Lernplan", "STATUS:CONFIRMED", "END:VEVENT"]) out += foldLine(l);
   }
   out += foldLine("END:VCALENDAR");
   return out;

@@ -49,7 +49,7 @@ function isAllowedHost(url) {
   try {
     const u = new URL(url);
     const h = u.hostname.toLowerCase();
-    return u.protocol === "https:" && (h === "hwr-berlin.de" || h.endsWith(".hwr-berlin.de"));
+    return u.protocol === "https:" && (h === "hwr-berlin.de" || h.endsWith(".hwr-berlin.de") || h === "www.stw.berlin");
   } catch {
     return false;
   }

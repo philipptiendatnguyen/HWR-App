@@ -399,7 +399,9 @@ export default function SamView() {
           ))}
         </Card>
       ) : page ? (
-        <SamPageView page={page} onOpen={openDetail} onLoad={load} />
+        <div className="private">
+          <SamPageView page={page} onOpen={openDetail} onLoad={load} />
+        </div>
       ) : loading ? (
         <Card className="flex items-center justify-center gap-2 p-6 text-sm text-slate-500">
           <Loader2 className="h-4 w-4 animate-spin" /> S.A.M. wird geladen …

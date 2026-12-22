@@ -137,7 +137,7 @@ export default function Exams() {
       <div className="grid grid-cols-3 gap-3">
         <Card className="p-4">
           <div className="text-xs text-slate-500 dark:text-neutral-400">Notenschnitt</div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums">{stats.average != null ? stats.average.toFixed(1).replace(".", ",") : "–"}</div>
+          <div className="private mt-1 text-2xl font-semibold tabular-nums">{stats.average != null ? stats.average.toFixed(1).replace(".", ",") : "–"}</div>
           <div className="text-xs text-slate-400">ECTS-gewichtet</div>
         </Card>
         <Card className="p-4">
@@ -210,7 +210,7 @@ export default function Exams() {
                   {e.semester && <span>· {e.semester}</span>}
                 </div>
               </div>
-              <Badge tone={gradeTone(e.grade)} className="text-sm">
+              <Badge tone={gradeTone(e.grade)} className="private text-sm">
                 {e.grade != null ? e.grade.toFixed(1).replace(".", ",") : "offen"}
               </Badge>
               <button

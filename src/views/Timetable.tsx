@@ -13,6 +13,10 @@ import { api, errorMessage } from "../lib/api";
 import { addDays, dateDayKey, dayKey, fmtDayHeader, fmtRelative, fmtShortDate, fmtTime, isoWeek, startOfWeek } from "../lib/format";
 import { useCompactLayout, useNow } from "../lib/platform";
 import { useSwipePager } from "../lib/swipe";
+import { BlockDetail, BlockRow, DropZones, SessionTray, useBlocks } from "../components/TimeBlocks";
+import type { TimeBlock } from "../core/timeBlocks";
+import { useBlockDrag } from "../lib/blockDrag";
+import { OPEN_DAY_EVENT, OPEN_DAY_KEY } from "../lib/nav";
 import { useData } from "../lib/store";
 import type { LectureView, OverrideInfo } from "../core/types";
 
@@ -86,6 +90,9 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
   const [selectedDay, setSelectedDay] = useState(() => Math.min(4, weekdayIndex(new Date())));
   const [onlyChanges, setOnlyChanges] = useState(false);
+  const { blocks, place } = useBlocks();
+  const dragging = useBlockDrag() != null;
+  const [block, setBlock] = useState<TimeBlock | null>(null);
   const [detail, setDetail] = useState<LectureView | null>(null);
   const [mailInfo, setMailInfo] = useState<OverrideInfo | null>(null);
   const [feedUrl, setFeedUrl] = useState<string | null>(null);
@@ -102,6 +109,21 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
     take();
     window.addEventListener(PATCH_EVENT, take);
     return () => window.removeEventListener(PATCH_EVENT, take);
+  }, []);
+
+  // Jump from the digest, a change or a study block to its day.
+  useEffect(() => {
+    const take = () => {
+      const ts = Number(sessionStorage.getItem(OPEN_DAY_KEY));
+      if (!ts) return;
+      sessionStorage.removeItem(OPEN_DAY_KEY);
+      const d = new Date(ts * 1000);
+      setWeekStart(startOfWeek(d));
+      setSelectedDay(Math.min(4, weekdayIndex(d)));
+    };
+    take();
+    window.addEventListener(OPEN_DAY_EVENT, take);
+    return () => window.removeEventListener(OPEN_DAY_EVENT, take);
   }, []);
 
   useEffect(() => {
@@ -282,6 +304,7 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
 
   const selectedDate = workdays[selectedDay];
   const selectedItems = byDay.get(dateDayKey(selectedDate)) ?? [];
+  const dayBlocks = onlyChanges ? [] : blocks.filter((b) => dayKey(b.startTs) === dateDayKey(selectedDate));
   const todayKey = dayKey(now);
 
   return (
@@ -291,6 +314,7 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
       </div>
       <MilestoneBar fromTs={Math.floor(weekStart.getTime() / 1000)} />
       {toolbar}
+      {!onlyChanges && <SessionTray fromDay={dateDayKey(weekStart)} />}
 
       {compact ? (
         <div>
@@ -301,6 +325,7 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
               return (
                 <button
                   key={key}
+                  data-drag-tab
                   onClick={() => setSelectedDay(i)}
                   className={cx(
                     "flex flex-col items-center rounded-xl py-1.5 text-xs transition",
@@ -320,14 +345,15 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
             {dateDayKey(selectedDate) === todayKey && " · Heute"}
           </h2>
           <DualDayInfo dayKey={dateDayKey(selectedDate)} />
-          {!onlyChanges && <DayHints day={selectedItems} />}
-          {selectedItems.length === 0 ? (
+          {dragging && <DropZones day={dateDayKey(selectedDate)} lectures={selectedItems} />}
+          {!onlyChanges && !dragging && <DayHints day={selectedItems} />}
+          {selectedItems.length + dayBlocks.length === 0 ? (
             <Card className="p-4 text-sm text-slate-500 dark:text-neutral-400">{onlyChanges ? "Keine Änderungen an diesem Tag." : "Frei – keine Veranstaltungen."}</Card>
           ) : (
             <div className="space-y-2.5">
-              {selectedItems.map((l) => (
-                <LectureCard key={l.uid} lecture={l} now={now} onShowMail={setMailInfo} />
-              ))}
+              {[...selectedItems, ...dayBlocks]
+                .sort((a, b) => a.startTs - b.startTs)
+                .map((x) => ("uid" in x ? <LectureCard key={x.uid} lecture={x} now={now} onShowMail={setMailInfo} /> : <BlockRow key={x.id} block={x} lectures={selectedItems} onOpen={setBlock} />))}
             </div>
           )}
           </div>
@@ -351,7 +377,7 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
               ) : null;
             })}
           <div ref={weekPager.ref} style={weekPager.style} {...weekPager.handlers}>
-            <WeekGrid days={workdays} byDay={byDay} now={now} onSelect={setDetail} />
+            <WeekGrid days={workdays} byDay={byDay} now={now} onSelect={setDetail} blocks={onlyChanges ? [] : blocks} onBlock={setBlock} onDrop={place} />
           </div>
         </>
       )}
@@ -388,6 +414,7 @@ export default function Timetable({ onNavigate }: { onNavigate: (v: ViewId) => v
           />
         )}
       </Modal>
+      <BlockDetail block={block} onClose={() => setBlock(null)} />
       <MailPreview info={mailInfo} onClose={() => setMailInfo(null)} />
       <PatchImport text={patchText} onClose={() => setPatchText(null)} />
     </div>

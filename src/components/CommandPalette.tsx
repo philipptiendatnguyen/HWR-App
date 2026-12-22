@@ -1,6 +1,7 @@
-import { BookOpen, Copy, FileText, LayoutGrid, Search, Video } from "lucide-react";
+import { BookOpen, Copy, EyeOff, FileText, LayoutGrid, Search, Video } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { joinMeeting } from "../lib/meeting";
+import { setPrivacy, usePrivacy } from "../lib/privacy";
 import { useData } from "../lib/store";
 import { Modal, cx, inputClass } from "./ui";
 
@@ -19,6 +20,7 @@ interface Cmd {
 /** Ctrl+K / Cmd+K: jump to views, courses and PDFs, join the next meeting or copy its access code. */
 export default function CommandPalette<V extends string>({ views, onNavigate }: { views: Array<{ id: V; label: string }>; onNavigate: (v: V) => void }) {
   const { courses, files, lectures, showToast } = useData();
+  const privacy = usePrivacy();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -54,13 +56,14 @@ export default function CommandPalette<V extends string>({ views, onNavigate }: 
       ]);
     return [
       ...meetings,
+      { id: "privacy", icon: <EyeOff className="h-4 w-4" />, label: privacy ? "Privacy-Modus beenden" : "Privacy-Modus einschalten", hint: "Noten, Matrikelnummer, Nachrichten", run: () => setPrivacy(!privacy) },
       ...views.map((v) => ({ id: `view:${v.id}`, icon: <LayoutGrid className="h-4 w-4" />, label: v.label, hint: "Ansicht", run: () => onNavigate(v.id) })),
       ...courses.map((c) => ({ id: `course:${c.id}`, icon: <BookOpen className="h-4 w-4" />, label: c.fullname, hint: "Kurs", run: () => openDoc(OPEN_COURSE_KEY, String(c.id)) })),
       ...files
         .filter((f) => /\.pdf$/i.test(f.filename))
         .map((f) => ({ id: `file:${f.id}`, icon: <FileText className="h-4 w-4" />, label: f.filename, hint: f.courseName, run: () => openDoc(OPEN_FILE_KEY, f.id) })),
     ];
-  }, [courses, files, lectures, views, onNavigate, showToast]);
+  }, [courses, files, lectures, views, onNavigate, showToast, privacy]);
 
   const hits = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);

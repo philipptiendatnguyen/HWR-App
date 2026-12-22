@@ -44,9 +44,47 @@ export function useNow(intervalMs = 30_000): number {
 
 export function applyTheme(theme: string | undefined) {
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const dark = theme === "dark" || ((!theme || theme === "system") && prefersDark);
+  const oled = theme === "oled";
+  const dark = oled || theme === "dark" || ((!theme || theme === "system") && prefersDark);
   document.documentElement.classList.toggle("dark", dark);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0b0b0d" : "#f2f3f7");
+  document.documentElement.classList.toggle("oled", oled);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", oled ? "#000000" : dark ? "#0b0b0d" : "#f2f3f7");
+}
+
+/** "red" (HWR #d50c2f) or the default blue; recolours every blue utility through the theme variables. */
+export function applyAccent(accent: string | undefined) {
+  document.documentElement.classList.toggle("accent-red", accent === "red");
+}
+
+/** Text size: a fixed factor, or "system" – iOS Dynamic Type; Android and browsers scale by themselves. */
+export function applyFontScale(value: string | undefined) {
+  let f = Number(value);
+  if (!f) {
+    f = 1;
+    if (IS_IOS) {
+      const probe = document.createElement("span");
+      probe.style.cssText = "font:-apple-system-body;position:absolute;visibility:hidden";
+      document.body.append(probe);
+      f = parseFloat(getComputedStyle(probe).fontSize) / 17 || 1;
+      probe.remove();
+    }
+  }
+  const scale = Math.min(1.6, Math.max(0.85, f));
+  document.documentElement.style.fontSize = scale === 1 ? "" : `${scale * 100}%`;
+}
+
+export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Active appearance, for content that cannot be styled with CSS (WebGL). */
+export function useThemeKey(): "light" | "dark" | "oled" {
+  const read = () => (document.documentElement.classList.contains("oled") ? "oled" : document.documentElement.classList.contains("dark") ? "dark" : "light");
+  const [key, setKey] = useState<"light" | "dark" | "oled">(read);
+  useEffect(() => {
+    const mo = new MutationObserver(() => setKey(read()));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, []);
+  return key;
 }
 
 /** Text for "where did my export go". */

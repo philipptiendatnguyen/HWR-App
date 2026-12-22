@@ -4,8 +4,10 @@ import App from "./App";
 import "./index.css";
 import { IS_CAPACITOR, IS_TAURI } from "./core/platform";
 import { applyTheme } from "./lib/platform";
+import { restorePrivacy } from "./lib/privacy";
 
 applyTheme(undefined);
+restorePrivacy();
 
 // Vertical scrollers never scroll sideways (focus/scrollIntoView could otherwise shift a view on iOS).
 document.addEventListener(

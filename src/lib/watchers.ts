@@ -1,6 +1,7 @@
 // Background watchers while the app runs: S.A.M. deadlines (72/24/6 h alerts), Moodle direct messages, auto-silent plan.
 import { registerPlugin } from "@capacitor/core";
 import { useEffect, useRef } from "react";
+import { deliverDigest, parseDigest, queueDigest } from "../core/digest";
 import { notify } from "../core/notify";
 import { CAPACITOR_PLATFORM } from "../core/platform";
 import { samFetch } from "../core/scrapers/sam";
@@ -118,6 +119,13 @@ export function useBackgroundWatchers(lectures: LectureView[], settings: Setting
     return () => window.clearInterval(id);
   }, [updateSetting, showToast]);
 
+  // Smart digest: due at its morning/evening time even without a sync.
+  useEffect(() => {
+    const tick = () => void deliverDigest(parseDigest(settingsRef.current.digest), Date.now() / 1000, settingsRef.current.notify_enabled === "0").catch(() => undefined);
+    const id = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   // Moodle direct messages: poll the unread counter every 2 min.
   useEffect(() => {
     let last = -1;
@@ -125,7 +133,11 @@ export function useBackgroundWatchers(lectures: LectureView[], settings: Setting
       if (!navigator.onLine || document.hidden) return;
       const n = await api.moodle.unread().catch(() => -1);
       if (n > last && last >= 0) {
-        void notify("Neue Moodle-Nachricht", `${n} ungelesene Unterhaltung${n === 1 ? "" : "en"}`);
+        const text = `${n} ungelesene Unterhaltung${n === 1 ? "" : "en"}`;
+        const digest = parseDigest(settingsRef.current.digest);
+        const at = Math.floor(Date.now() / 1000);
+        if (digest.on) void queueDigest(digest, [{ kind: "neu", area: "Nachrichten", title: "Neue Moodle-Nachricht", after: text, source: "Moodle", at }], at, settingsRef.current.notify_enabled === "0");
+        else void notify("Neue Moodle-Nachricht", text);
         showToast("Neue Moodle-Nachricht – Kurse › Nachrichten");
       }
       if (n >= 0) last = n;

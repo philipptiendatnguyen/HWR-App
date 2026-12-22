@@ -137,12 +137,13 @@ function FilePreview({
   const kind = preview ? fileKind(preview.file.filename, preview.file.mimetype) : "other";
   const wantsText = !!preview && kind !== "pdf" && kind !== "image" && kind !== "video";
   const text = useTextPreview(wantsText ? preview.file : null, wantsText ? preview.blob : null);
-  const [annotate, setAnnotate] = useState(false);
+  // Own viewer by default (keeps page and zoom across devices, markers); the browser view stays available.
+  const [browserView, setBrowserView] = useState(false);
   const { settings } = useData();
   if (!preview) return null;
   const { file, url: src, blob } = preview;
   // Inline PDF iframes stay blank on iOS and in Android WebViews → PDF.js canvas renderer there.
-  const pdfViaCanvas = IS_MOBILE || IS_IOS || compact || annotate;
+  const pdfViaCanvas = IS_MOBILE || IS_IOS || compact || !browserView;
   const stars = parsePdfMarks(settings.pdf_marks)[preview.file.id]?.stars ?? [];
   return (
     <Modal open wide onClose={onClose} title={<span className="truncate">{file.filename}</span>}>
@@ -182,8 +183,8 @@ function FilePreview({
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           {kind === "pdf" && !IS_MOBILE && !IS_IOS && !compact && (
-            <Button onClick={() => setAnnotate((v) => !v)}>
-              <Highlighter className="h-4 w-4" /> {annotate ? "Normale Ansicht" : "Markieren"}
+            <Button onClick={() => setBrowserView((v) => !v)}>
+              <Highlighter className="h-4 w-4" /> {browserView ? "Markieren" : "Browser-Ansicht"}
             </Button>
           )}
           {kind === "pdf" && (

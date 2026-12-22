@@ -64,15 +64,15 @@ function MailRow({
             mail.source === "moodle" ? "bg-purple-500/15 text-purple-700 dark:text-purple-300" : "bg-blue-600/10 text-blue-700 dark:text-blue-300",
           )}
         >
-          {mail.source === "moodle" ? <Megaphone className="h-4 w-4" /> : initials(mail.sender || mail.senderAddr)}
+          {mail.source === "moodle" ? <Megaphone className="h-4 w-4" /> : <span className="private">{initials(mail.sender || mail.senderAddr)}</span>}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className="truncate text-sm font-semibold">{mail.sender || mail.senderAddr}</span>
+            <span className="private truncate text-sm font-semibold">{mail.sender || mail.senderAddr}</span>
             <span className="shrink-0 text-xs tabular-nums text-slate-500 dark:text-neutral-400">{when(mail.receivedTs, now)}</span>
           </div>
           <button onClick={onOpen} className="block w-full text-left">
-            <div className="truncate text-sm font-medium text-slate-800 hover:underline dark:text-neutral-100">{mail.subject || "(ohne Betreff)"}</div>
+            <div className="private truncate text-sm font-medium text-slate-800 hover:underline dark:text-neutral-100">{mail.subject || "(ohne Betreff)"}</div>
           </button>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Badge tone={CATEGORY_TONE[item.category]}>{CATEGORY_LABEL[item.category]}</Badge>
@@ -84,7 +84,7 @@ function MailRow({
             )}
           </div>
           {item.tldr.length > 0 && (
-            <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-slate-700 dark:text-neutral-300">
+            <ul className="private mt-2 list-disc space-y-0.5 pl-5 text-sm text-slate-700 dark:text-neutral-300">
               {item.tldr.map((t, i) => (
                 <li key={i}>{t}</li>
               ))}
@@ -99,7 +99,7 @@ function MailRow({
               <Button variant="ghost" className="px-2 py-1.5 text-xs" onClick={() => onMove(other, "sender")} title={mail.senderAddr}>
                 {item.important ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}
                 Immer {item.important ? "unwichtig" : "wichtig"}
-                <span className="hidden sm:inline">: {shortSender}</span>
+                <span className="private hidden sm:inline">: {shortSender}</span>
               </Button>
             )}
             <Button variant="ghost" className="px-2 py-1.5 text-xs" onClick={onOpen}>
@@ -352,8 +352,8 @@ export default function Inbox() {
           <ul className="divide-y divide-slate-900/5 dark:divide-white/5 text-sm">
             {(sent ?? []).map((m) => (
               <li key={m.id} className="py-2">
-                <div className="truncate font-medium">{m.subject || "(kein Betreff)"}</div>
-                <div className="text-xs text-slate-400">an {m.to} · {fmtDateTime(m.ts)}</div>
+                <div className="private truncate font-medium">{m.subject || "(kein Betreff)"}</div>
+                <div className="private text-xs text-slate-400">an {m.to} · {fmtDateTime(m.ts)}</div>
               </li>
             ))}
             {sent?.length === 0 && <li className="py-2 text-slate-400">Noch nichts gesendet.</li>}
@@ -412,13 +412,13 @@ export default function Inbox() {
         </div>
       )}
 
-      <Modal open={openItem != null} onClose={() => setOpenId(null)} wide title={<span className="truncate">{openItem?.mail.subject || "Nachricht"}</span>}>
+      <Modal open={openItem != null} onClose={() => setOpenId(null)} wide title={<span className="private truncate">{openItem?.mail.subject || "Nachricht"}</span>}>
         {openItem && (
           <div className="selectable space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500 dark:text-neutral-400">
               <Badge tone={CATEGORY_TONE[openItem.category]}>{CATEGORY_LABEL[openItem.category]}</Badge>
-              <span className="font-medium text-slate-700 dark:text-neutral-200">{openItem.mail.sender}</span>
-              {openItem.mail.senderAddr && <span>&lt;{openItem.mail.senderAddr}&gt;</span>}
+              <span className="private font-medium text-slate-700 dark:text-neutral-200">{openItem.mail.sender}</span>
+              {openItem.mail.senderAddr && <span className="private">&lt;{openItem.mail.senderAddr}&gt;</span>}
               <span>· {fmtDateTime(openItem.mail.receivedTs)}</span>
               {openItem.mail.courseName && <Badge tone="purple">{openItem.mail.courseName}</Badge>}
             </div>
@@ -427,14 +427,16 @@ export default function Inbox() {
                 <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
                   {openItem.by === "ki" ? <Sparkles className="h-3.5 w-3.5" /> : null} Kurz gesagt
                 </div>
-                <ul className="list-disc space-y-0.5 pl-5 text-sm">
+                <ul className="private list-disc space-y-0.5 pl-5 text-sm">
                   {openItem.tldr.map((t, i) => (
                     <li key={i}>{t}</li>
                   ))}
                 </ul>
               </div>
             )}
-            <MailBody mail={openItem.mail} />
+            <div className="private">
+              <MailBody mail={openItem.mail} />
+            </div>
             <AdoptButton
               mail={openItem.mail}
               lectures={lectures}

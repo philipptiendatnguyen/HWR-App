@@ -72,13 +72,13 @@ function Thread({ conv, onBack }: { conv: { convId?: number; userId?: number; na
         <Button variant="ghost" className="px-2 py-1" onClick={onBack} aria-label="Zurück">
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <b className="truncate">{conv.name}</b>
+        <b className="private truncate">{conv.name}</b>
       </div>
       <div className="scroll-area min-h-0 flex-1 space-y-1.5">
         {msgs === null && <Skeleton rows={4} />}
         {msgs?.map((m) => (
           <div key={m.id} className={cx("max-w-[80%] rounded-2xl px-3 py-1.5 text-sm", m.mine ? "ml-auto bg-blue-600 text-white" : "bg-slate-900/10 dark:bg-white/10")}>
-            <div className="whitespace-pre-wrap break-words">{m.text}</div>
+            <div className="private whitespace-pre-wrap break-words">{m.text}</div>
             <div className="text-right text-[10px] opacity-60">{fmtDateTime(m.ts)}</div>
           </div>
         ))}
@@ -127,7 +127,7 @@ export function Messages() {
           <div className="text-xs font-medium uppercase tracking-wide text-slate-500">Angepinnte Lernpartner</div>
           {pins.map((p) => (
             <button key={p.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-900/5 dark:hover:bg-white/5" onClick={() => setOpen({ userId: p.id, name: p.name })}>
-              <Pin className="h-4 w-4 fill-current text-amber-500 dark:text-amber-300" /> {p.name}
+              <Pin className="h-4 w-4 fill-current text-amber-500 dark:text-amber-300" /> <span className="private">{p.name}</span>
               <MessageCircle className="ml-auto h-4 w-4 text-slate-400" />
             </button>
           ))}
@@ -150,8 +150,8 @@ export function Messages() {
         {list?.map((c) => (
           <button key={c.id} className="flex w-full items-center gap-2 py-2 text-left text-sm" onClick={() => setOpen({ convId: c.id, userId: c.userId ?? undefined, name: c.name })}>
             <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{c.name}</div>
-              <div className="truncate text-xs text-slate-400">{c.last}</div>
+              <div className="private truncate font-medium">{c.name}</div>
+              <div className="private truncate text-xs text-slate-400">{c.last}</div>
             </div>
             {c.unread > 0 && <Badge tone="blue">{c.unread}</Badge>}
           </button>

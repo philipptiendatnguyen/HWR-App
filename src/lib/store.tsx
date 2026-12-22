@@ -10,7 +10,7 @@ import { SyncBusyError } from "../core/sync";
 import type { ChangeEntry, Course, FileItem, LectureView, Settings, SyncProgress, SyncReport, Task } from "../core/types";
 import { api, errorMessage } from "./api";
 import { autoTriageEnabled, mailsNeedingAi, pruneMailMeta, runAiTriage } from "./inbox";
-import { applyTheme, IS_WEB } from "./platform";
+import { applyAccent, applyFontScale, applyTheme, IS_WEB } from "./platform";
 import { useBackgroundWatchers } from "./watchers";
 
 interface DataContextValue {
@@ -94,6 +94,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setSettings(s);
     setReport(r);
     applyTheme(s.theme);
+    applyAccent(s.accent);
+    applyFontScale(s.font_scale);
   }, []);
 
   /** After a sync: let the AI sort and summarise new mails in the background (if switched on). */
@@ -158,6 +160,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return next;
     });
     if (key === "theme") applyTheme(value);
+    if (key === "accent") applyAccent(value);
+    if (key === "font_scale") applyFontScale(value);
   }, []);
 
   const replaceFile = useCallback((file: FileItem) => {
@@ -264,6 +268,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     useCallback(
       (applied) => {
         void reload();
+        // Reading positions, drafts and timers follow silently.
+        applied = applied.filter((a) => !a.key.startsWith("resume_"));
+        if (!applied.length) return;
         showToast(`${applied.length} Änderung(en) von anderen Geräten übernommen`, settingEntries(applied, Math.floor(Date.now() / 1000)));
       },
       [reload, showToast],

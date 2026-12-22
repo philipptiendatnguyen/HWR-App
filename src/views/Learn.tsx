@@ -440,7 +440,7 @@ function Stats() {
         {trend.length === 0 ? (
           <p className="text-sm text-slate-400">Noch keine Noten unter Prüfungen erfasst.</p>
         ) : (
-          trend.map((t) => <Bar key={t.sem} label={t.sem} value={t.total ? 5 - t.total : 0} max={4} text={`${t.own?.toFixed(1) ?? "–"} (gesamt ${t.total?.toFixed(1) ?? "–"})`} title={`${t.sem}: Semesterschnitt ${t.own ?? "–"}, kumuliert ${t.total ?? "–"} (Balken: besser = länger)`} />)
+          <div className="private space-y-2">{trend.map((t) => <Bar key={t.sem} label={t.sem} value={t.total ? 5 - t.total : 0} max={4} text={`${t.own?.toFixed(1) ?? "–"} (gesamt ${t.total?.toFixed(1) ?? "–"})`} title={`${t.sem}: Semesterschnitt ${t.own ?? "–"}, kumuliert ${t.total ?? "–"} (Balken: besser = länger)`} />)}</div>
         )}
       </Card>
     </div>
