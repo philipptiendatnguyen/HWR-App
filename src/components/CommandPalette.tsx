@@ -1,8 +1,9 @@
-import { BookOpen, Copy, EyeOff, FileText, LayoutGrid, Search, Video } from "lucide-react";
+import { BookOpen, Copy, EyeOff, FileText, LayoutGrid, Search, Timer, Video } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { joinMeeting } from "../lib/meeting";
 import { setPrivacy, usePrivacy } from "../lib/privacy";
 import { useData } from "../lib/store";
+import { focusExam, focusLecture } from "./FocusCountdown";
 import { Modal, cx, inputClass } from "./ui";
 
 export const OPEN_COURSE_KEY = "hwr-open-course";
@@ -54,8 +55,10 @@ export default function CommandPalette<V extends string>({ views, onNavigate }: 
           : []),
         { id: `join:${l.uid}`, icon: <Video className="h-4 w-4" />, label: `Beitreten: ${l.title}`, hint: new Date(l.startTs * 1000).toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" }), run: () => void joinMeeting(l.meetingLink!, l.accessCode, l.title) },
       ]);
+    const running = lectures.find((l) => !l.effectiveCancelled && l.startTs <= now && l.endTs > now);
     return [
       ...meetings,
+      { id: "focus", icon: <Timer className="h-4 w-4" />, label: running ? `Fokus-Countdown: ${running.title}` : "Klausur-Countdown starten", hint: "Vollbild, dunkel", run: () => (running ? focusLecture(running) : focusExam("Klausur")) },
       { id: "privacy", icon: <EyeOff className="h-4 w-4" />, label: privacy ? "Privacy-Modus beenden" : "Privacy-Modus einschalten", hint: "Noten, Matrikelnummer, Nachrichten", run: () => setPrivacy(!privacy) },
       ...views.map((v) => ({ id: `view:${v.id}`, icon: <LayoutGrid className="h-4 w-4" />, label: v.label, hint: "Ansicht", run: () => onNavigate(v.id) })),
       ...courses.map((c) => ({ id: `course:${c.id}`, icon: <BookOpen className="h-4 w-4" />, label: c.fullname, hint: "Kurs", run: () => openDoc(OPEN_COURSE_KEY, String(c.id)) })),

@@ -6,6 +6,7 @@ import MailPreview from "../components/MailPreview";
 import QuickJoin from "../components/QuickJoin";
 import ExamCrunch from "../components/ExamCrunch";
 import BvgDepartures from "../components/BvgDepartures";
+import CommuteCard from "../components/CommuteCard";
 import ContinueCard from "../components/ContinueCard";
 import DigestCard from "../components/DigestCard";
 import MensaCard from "../components/MensaCard";
@@ -71,6 +72,7 @@ export default function Dashboard({ onNavigate }: { onNavigate: (v: ViewId) => v
   return (
     <div className="animate-fade-up">
       <QuickJoin lectures={lectures} now={now} onShowMail={setMailInfo} />
+      <CommuteCard />
       <ExamCrunch />
 
       {report && report.errors.length > 0 && (

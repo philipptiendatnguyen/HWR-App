@@ -1,5 +1,6 @@
-import { CalendarClock, GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, GraduationCap, Pencil, Plus, Timer, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { focusExam } from "../components/FocusCountdown";
 import { Badge, Button, Card, EmptyState, Modal, SectionTitle, cx, inputClass } from "../components/ui";
 import { api, errorMessage } from "../lib/api";
 import { gradeStats } from "../lib/grades";
@@ -213,6 +214,11 @@ export default function Exams() {
               <Badge tone={gradeTone(e.grade)} className="private text-sm">
                 {e.grade != null ? e.grade.toFixed(1).replace(".", ",") : "offen"}
               </Badge>
+              {e.grade == null && e.exam_date === dayKey(now) && (
+                <Button variant="primary" className="px-2.5 py-1 text-xs" onClick={() => focusExam(e.module, /raum\s+([\w. ]+)/i.exec(e.notes)?.[1].trim())}>
+                  <Timer className="h-3.5 w-3.5" /> Countdown
+                </Button>
+              )}
               <button
                 className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-900/5 dark:hover:bg-white/10"
                 onClick={() => {

@@ -17,6 +17,7 @@ import Documents from "./views/Documents";
 import Courses from "./views/Courses";
 import Learn from "./views/Learn";
 import Campus from "./views/Campus";
+import FocusCountdown from "./components/FocusCountdown";
 import MailComposer from "./components/MailComposer";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Exams from "./views/Exams";
@@ -151,6 +152,7 @@ export default function App() {
         )}
         </ErrorBoundary>
         <MailComposer />
+        <FocusCountdown />
       </Layout>
     </DataProvider>
   );

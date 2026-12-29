@@ -23,6 +23,7 @@ export interface Room3D {
   z: number;
   w: number;
   d: number;
+  rot: number;
   status: RoomStatus;
   freeMin: number | null;
   activeBooking: RoomBooking | null;
@@ -42,6 +43,11 @@ export interface BuildingDef {
   z: number;
   w: number;
   d: number;
+  /** Clockwise turn against north, degrees. */
+  rot?: number;
+  /** Shade of the house: colour and share. */
+  tint?: [string, number];
+  brick?: boolean;
   floors: number;
   printers: string[];
   facilityOnly?: boolean;
@@ -57,6 +63,7 @@ export interface CourtyardDef {
   z: number;
   w: number;
   d: number;
+  rot?: number;
   kind: "plaza" | "garden" | "parking";
   amenities: string[];
   neighbors: string[];
@@ -67,8 +74,6 @@ export interface CampusLayout3D {
   id: CampusId;
   name: string;
   streetLabel: string;
-  /** Metres per layout unit. */
-  unit: number;
   buildings: BuildingDef[];
   courtyards: CourtyardDef[];
 }
@@ -96,7 +101,6 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
     id: "lichtenberg",
     name: "Campus Lichtenberg",
     streetLabel: "Alt-Friedrichsfelde 60",
-    unit: 1,
     buildings: [
       {
         id: "cl-h1",
@@ -186,118 +190,32 @@ export const CAMPUS_LAYOUTS: Record<CampusId, CampusLayout3D> = {
       },
     ],
   },
+  // Heights: ALKIS / OpenStreetMap; courtyards: landscape plan 2023/24; house functions: HWR.
   schoeneberg: {
     id: "schoeneberg",
     name: "Campus Schöneberg",
     streetLabel: "Badensche Straße 52",
-    unit: 6,
     buildings: [
-      {
-        id: "cs-ha",
-        house: "A",
-        name: "Haus A · Bibliothek",
-        subtitle: "Hörsäle, Bibliothek & FollowMe",
-        x: -8.6,
-        z: 2.2,
-        w: 6.4,
-        d: 7.4,
-        floors: 4,
-        printers: ["Bibliothek, Haus A"],
-        seedRooms: [{ code: "Bibliothek", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" }],
-      },
-      {
-        id: "cs-hb",
-        house: "B",
-        name: "Haus B",
-        subtitle: "Seminarräume & FollowMe",
-        x: 0.4,
-        z: -6.4,
-        w: 8.4,
-        d: 5.0,
-        floors: 6,
-        printers: ["Raum B 1.41"],
-        seedRooms: [{ code: "B 1.41", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
-      },
-      {
-        id: "cs-hc",
-        house: "C",
-        name: "Haus C",
-        subtitle: "BPS & Seminarräume",
-        x: 8.6,
-        z: -1.6,
-        w: 5.4,
-        d: 7.0,
-        floors: 4,
-        printers: ["1. OG (BPS)"],
-        seedRooms: [{ code: "1. OG (BPS)", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }],
-      },
-      {
-        id: "cs-hd",
-        house: "D",
-        name: "Haus D",
-        subtitle: "Seminarräume",
-        x: -8.6,
-        z: -6.2,
-        w: 5.6,
-        d: 5.0,
-        floors: 4,
-        printers: [],
-        seedRooms: [],
-      },
-      {
-        id: "cs-he",
-        house: "E",
-        name: "Haus E · Pförtner",
-        subtitle: "Haupteingang & FollowMe",
-        x: 1.6,
-        z: 5.8,
-        w: 7.2,
-        d: 4.4,
-        floors: 3,
-        printers: ["Pförtner (E1.09)"],
-        seedRooms: [{ code: "E 1.09", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker beim Pförtner" }],
-      },
+      { id: "cs-ha", house: "A", name: "Haus A · Bibliothek", subtitle: "Badensche Straße 52: Hörsäle, Bibliothek & FollowMe", x: 151.5, z: -36, w: 47, d: 11, rot: 4.6, floors: 6, printers: ["Bibliothek, Haus A"], seedRooms: [{ code: "Bibliothek", floor: 0, isPrinter: true, isFacility: true, note: "Bibliothek & FollowMe-Drucker" }] },
+      { id: "cs-hb", house: "B", name: "Haus B", subtitle: "Hauptgebäude an der Badenschen Straße: Seminarräume & FollowMe", x: 61.3, z: -62.5, w: 73, d: 13, rot: 4.6, tint: ["#ffffff", 0.14], floors: 6, printers: ["Raum B 1.41"], seedRooms: [{ code: "B 1.41", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }] },
+      { id: "cs-hc", house: "C", name: "Haus C", subtitle: "BPS & Seminarräume, Kufsteiner / Ehrwalder Straße", x: 49, z: -5.6, w: 25, d: 13, rot: 4.6, floors: 3, printers: ["1. OG (BPS)"], seedRooms: [{ code: "1. OG (BPS)", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker" }] },
+      { id: "cs-hd", house: "D", name: "Haus D", subtitle: "Seminarräume im Hof der Babelsberger Straße 40", x: -58.9, z: 22.4, w: 13, d: 22, floors: 5, printers: [], seedRooms: [] },
+      { id: "cs-he", house: "E", name: "Haus E · Pförtner", subtitle: "Backsteinbau Babelsberger Straße 14–16", x: -151.5, z: 80.4, w: 48, d: 13, tint: ["#c2703d", 0.42], brick: true, floors: 6, printers: ["Pförtner (E1.09)"], seedRooms: [{ code: "E 1.09", floor: 1, isPrinter: true, isFacility: true, note: "FollowMe-Drucker beim Pförtner" }] },
     ],
     courtyards: [
-      {
-        id: "hof-cs-garten",
-        name: "Gartenhof Schöneberg",
-        subtitle: "Begrünter Innenhof zwischen Haus A, B, C und D",
-        description: "Ruhiger Innenhof mit Bäumen und Sitzgruppen im Zentrum des Campus Schöneberg.",
-        x: 0.2,
-        z: -0.2,
-        w: 8.6,
-        d: 5.6,
-        kind: "garden",
-        amenities: ["Sitzgruppen", "Grünfläche", "Fahrradständer", "eduroam"],
-        neighbors: ["cs-ha", "cs-hb", "cs-hc", "cs-hd"],
-        trees: [
-          [-2.6, -1.6],
-          [2.8, -1.6],
-          [-2.4, 1.4],
-          [2.6, 1.4],
-        ],
-      },
-      {
-        id: "hof-cs-vorplatz",
-        name: "Vorplatz Badensche Straße",
-        subtitle: "Haupteingang · U4/U7 Bayerischer Platz",
-        description: "Eingangsbereich an der Badenschen Straße mit direktem Zugang zu Haus A und Haus E.",
-        x: -2.0,
-        z: 9.6,
-        w: 14.0,
-        d: 2.2,
-        kind: "plaza",
-        amenities: ["Haupteingang", "Pförtner-Zugang", "Fahrradständer"],
-        neighbors: ["cs-ha", "cs-he"],
-        trees: [
-          [-7.0, 9.6],
-          [3.6, 9.6],
-        ],
-      },
+      { id: "hof-cs-vorhof", name: "Vorhöfe Badensche Straße", subtitle: "Nördlich von Haus B", description: "Zwei gepflasterte Vorhöfe mit Bäumen und Fahrradständern; Nordeingang zu Haus B, stufenlos am Ostflügel.", x: 63.2, z: -79, w: 41, d: 12, rot: 4.6, kind: "plaza", amenities: ["48 Fahrradplätze", "Stufenloser Eingang"], neighbors: ["cs-hb"], trees: [] },
+      { id: "hof-cs-garten", name: "Innenhof B/C", subtitle: "Zwischen Haus B und Haus C", description: "Nach Süden offener Innenhof mit Grüninseln, Fahrradständern und Fahrradreparatursäule; stufenloser Eingang zu Haus C.", x: 60, z: -39, w: 41, d: 28, rot: 4.6, kind: "garden", amenities: ["82 Fahrradplätze", "Reparatursäule", "Grünfläche"], neighbors: ["cs-hb", "cs-hc"], trees: [] },
+      { id: "hof-cs-sued", name: "Südgarten Haus C", subtitle: "An der Ehrwalder Straße", description: "Rasenfläche mit Bäumen südlich von Haus C.", x: 50, z: 12, w: 50, d: 15, rot: 4.6, kind: "garden", amenities: ["Grünfläche"], neighbors: ["cs-hc"], trees: [] },
+      { id: "hof-cs-parkplatz", name: "Parkstreifen Meraner Straße", subtitle: "Östlich von Haus C, Zufahrt Ehrwalder Straße", description: "Zwei Stellplatzreihen mit zusammen rund 32 Plätzen laut Freiflächenplan. Laut OpenStreetMap nicht öffentlich.", x: 82, z: -7, w: 18, d: 40, rot: 4.6, kind: "parking", amenities: ["ca. 32 Stellplätze"], neighbors: ["cs-hb", "cs-hc"], trees: [] },
     ],
   },
 };
+
+/** Local offset of a house or courtyard → campus coordinates. */
+export function turn(o: { x: number; z: number; rot?: number }, dx: number, dz: number): [number, number] {
+  const a = ((o.rot ?? 0) * Math.PI) / 180;
+  return [o.x + dx * Math.cos(a) - dz * Math.sin(a), o.z + dx * Math.sin(a) + dz * Math.cos(a)];
+}
 
 function parseFloorIndex(floorLabel: string | null): number {
   if (!floorLabel) return 0;
@@ -458,8 +376,7 @@ export function computeCampusState(
     group.forEach((r, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      const rx = b.x - b.w / 2 + padX + cellW / 2 + col * (cellW + gap);
-      const rz = b.z - b.d / 2 + padZ + cellD / 2 + row * (cellD + gap);
+      const [rx, rz] = turn(b, padX + cellW / 2 + col * (cellW + gap) - b.w / 2, padZ + cellD / 2 + row * (cellD + gap) - b.d / 2);
 
       const sorted = [...r.bookings].sort((a, z) => a.from - z.from);
       const active = sorted.find((bk) => bk.from <= minute && minute < bk.to) ?? null;
@@ -492,6 +409,7 @@ export function computeCampusState(
         z: rz,
         w: cellW,
         d: cellD,
+        rot: b.rot ?? 0,
         status,
         freeMin,
         activeBooking: active,

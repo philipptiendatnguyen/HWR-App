@@ -3,6 +3,7 @@ import { fmtCountdown, fmtShortDate, fmtTime } from "../lib/format";
 import { joinMeeting } from "../lib/meeting";
 import { useNow } from "../lib/platform";
 import type { LectureView } from "../core/types";
+import { focusLecture } from "./FocusCountdown";
 import { AccessCodeBadge, meetingLabel } from "./LectureCard";
 import { nextLecture } from "./QuickJoin";
 import { Button } from "./ui";
@@ -62,6 +63,11 @@ export default function NextLectureTimer({ lectures, onOpen }: { lectures: Lectu
         {next.meetingLink && (
           <Button className="bg-white/95 text-slate-900 hover:bg-white" onClick={() => joinMeeting(next.meetingLink!, next.accessCode, next.title)}>
             <Video className="h-4 w-4" /> {meetingLabel(next.meetingLink)}
+          </Button>
+        )}
+        {running && (
+          <Button className="bg-black/40 text-white hover:bg-black/55" onClick={() => focusLecture(next)}>
+            <Timer className="h-4 w-4" /> Fokus
           </Button>
         )}
         {next.meetingLink && next.accessCode && <AccessCodeBadge code={next.accessCode} className="border-white/30 bg-white/15 text-white dark:text-white" />}

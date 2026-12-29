@@ -1,24 +1,28 @@
-// Real campus geometry (Lichtenberg) and walking routes on it.
-// Footprints, paths, trees: © OpenStreetMap contributors (ODbL). Metres, x = east, z = south.
-// House numbers, wheelchair entrances and stop walking times: HWR site plan.
+// Real campus geometry and walking routes on it. Metres, x = east, z = south.
+// Footprints, paths, trees: © OpenStreetMap contributors (ODbL); Schöneberg houses: ALKIS, Geoportal Berlin (dl-de/zero-2-0).
+// House letters/numbers, wheelchair entrances and stop walking times: HWR site plans; courtyards of Schöneberg: landscape plan.
 
-import data from "./campusGeo.json";
+import type { CampusId } from "../core/campus";
+import lichtenberg from "./campusGeo.json";
+import schoeneberg from "./campusGeoCS.json";
 
 export type XZ = [number, number];
-/** p = footprint, l = storeys, b = bridge between two houses (starts at the 1st floor), r = roof only. */
+/** p = footprint, l = storeys, b = open ground floor (bridge, porch) with columns c, r = roof only, t = hipped roof above l storeys (ridge outline). */
 export interface GeoPart {
   p: XZ[];
   l: number;
   b?: number;
+  c?: XZ[];
   r?: number;
+  t?: XZ[];
 }
 interface Geo {
   hwr: Record<string, GeoPart[]>;
   ctx: GeoPart[];
   /** [0 street · 1 service road · 2 path · 3 platform, width, x/z list] */
   streets: Array<[number, number, number[]]>;
-  /** g = green, p = parking, w = water */
-  areas: Array<["g" | "p" | "w", number[]]>;
+  /** g = green, p = parking, w = water, k = paved courtyard */
+  areas: Array<["g" | "p" | "w" | "k", number[]]>;
   trees: number[];
   nodes: number[];
   /** [from, to, metres, 0 normal · 1 steps · 2 passage through a house, bends] */
@@ -27,12 +31,14 @@ interface Geo {
   ent: Array<[string, number, 0 | 1 | null, string]>;
   /** [id, name, node, minutes on the HWR plan, lines] */
   stops: Array<[string, string, number, number | null, string]>;
+  /** [x, z, capacity] */
+  bikes: Array<[number, number, number]>;
+  /** Rows of car spaces: [x1, z1, x2, z2, spaces, depth] */
+  cars?: Array<[number, number, number, number, number, number]>;
 }
-export const GEO = data as unknown as Geo;
 
 /** Pairs from a flat x/z list. */
 export const pairs = (a: number[]): XZ[] => Array.from({ length: a.length / 2 }, (_, i) => [a[i * 2], a[i * 2 + 1]]);
-const NODES = pairs(GEO.nodes);
 
 /** 80 m/min reproduces the walking times printed on the HWR plan (7, 12 and 14 min). */
 const M_PER_MIN = 80;
@@ -44,12 +50,28 @@ export interface Place {
   nodes: Array<{ node: number; access: 0 | 1 | null; name: string }>;
 }
 
-export const PLACES: Place[] = [
-  ...GEO.stops.map((s): Place => ({ id: `s:${s[0]}`, label: s[1], nodes: [{ node: s[2], access: 1, name: s[1] }] })),
-  ...Object.keys(GEO.hwr)
-    .sort((a, b) => a.localeCompare(b, "de", { numeric: true }))
-    .map((h): Place => ({ id: `h:${h}`, label: `Haus ${h}`, nodes: GEO.ent.filter((e) => e[0] === h).map((e) => ({ node: e[1], access: e[2], name: e[3] })) })),
-];
+function site(data: unknown, walks: Array<[string, string]>) {
+  const geo = data as Geo;
+  const nodes = pairs(geo.nodes);
+  const adj: Array<Array<{ to: number; edge: number }>> = nodes.map(() => []);
+  geo.edges.forEach((e, i) => {
+    adj[e[0]].push({ to: e[1], edge: i });
+    adj[e[1]].push({ to: e[0], edge: i });
+  });
+  const places: Place[] = [
+    ...geo.stops.map((s): Place => ({ id: `s:${s[0]}`, label: s[1], nodes: [{ node: s[2], access: 1, name: s[1] }] })),
+    ...Object.keys(geo.hwr)
+      .sort((a, b) => a.localeCompare(b, "de", { numeric: true }))
+      .map((h): Place => ({ id: `h:${h}`, label: `Haus ${h}`, nodes: geo.ent.filter((e) => e[0] === h).map((e) => ({ node: e[1], access: e[2], name: e[3] })) })),
+  ];
+  return { geo, nodes, adj, places, walks };
+}
+
+/** Geometry, places and the dotted main walkways of the HWR plans. */
+export const SITES: Record<CampusId, ReturnType<typeof site>> = {
+  lichtenberg: site(lichtenberg, [["s:af60", "h:3"], ["h:3", "h:5"], ["h:3", "h:6A"], ["h:5", "h:6C"], ["h:6C", "h:6B"], ["h:6B", "h:1"], ["h:1", "h:14"], ["h:14", "s:gensinger"]]),
+  schoeneberg: site(schoeneberg, [["s:bayer", "h:A"], ["s:bayer", "h:B"], ["s:rathaus", "h:A"], ["s:berliner", "h:E"]]),
+};
 
 export interface CampusRoute {
   points: XZ[];
@@ -65,14 +87,9 @@ export interface CampusRoute {
   unconfirmed: string[];
 }
 
-const ADJ: Array<Array<{ to: number; edge: number }>> = NODES.map(() => []);
-GEO.edges.forEach((e, i) => {
-  ADJ[e[0]].push({ to: e[1], edge: i });
-  ADJ[e[1]].push({ to: e[0], edge: i });
-});
-
 /** Shortest walk between two places; `stepFree` avoids steps, house passages and entrances with stairs. */
-export function campusRoute(fromId: string, toId: string, stepFree = false): CampusRoute | null {
+export function campusRoute(fromId: string, toId: string, stepFree = false, campus: CampusId = "lichtenberg"): CampusRoute | null {
+  const { geo: GEO, nodes: NODES, adj: ADJ, places: PLACES } = SITES[campus];
   const a = PLACES.find((p) => p.id === fromId);
   const b = PLACES.find((p) => p.id === toId);
   if (!a || !b || a === b) return null;
@@ -130,15 +147,3 @@ export function campusRoute(fromId: string, toId: string, stepFree = false): Cam
     unconfirmed,
   };
 }
-
-/** The dotted main walkways of the HWR plan. */
-export const MAIN_WALKS: Array<[string, string]> = [
-  ["s:af60", "h:3"],
-  ["h:3", "h:5"],
-  ["h:3", "h:6A"],
-  ["h:5", "h:6C"],
-  ["h:6C", "h:6B"],
-  ["h:6B", "h:1"],
-  ["h:1", "h:14"],
-  ["h:14", "s:gensinger"],
-];

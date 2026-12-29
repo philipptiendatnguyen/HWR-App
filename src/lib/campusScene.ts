@@ -2,16 +2,19 @@
 // Renders on demand; a running route or radar pin keeps the loop alive while the map is visible.
 
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, ExtrudeGeometry, Fog, GridHelper, Group,
+  BoxGeometry, BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, DoubleSide, ExtrudeGeometry, Fog, GridHelper, Group,
   HemisphereLight, IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial,
   PCFShadowMap, PerspectiveCamera, PlaneGeometry, Quaternion, Raycaster, RingGeometry, Scene, Shape, ShapeGeometry, SphereGeometry, Vector2, Vector3,
   WebGLRenderer, type Material, type Object3D,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { CampusState3D, RoomStatus } from "./campus3d";
-import { campusRoute, GEO, MAIN_WALKS, pairs, type CampusRoute, type GeoPart, type XZ } from "./campusRoute";
+import type { CampusId } from "../core/campus";
+import { turn, type CampusState3D, type RoomStatus } from "./campus3d";
+import { campusRoute, pairs, SITES, type CampusRoute, type XZ } from "./campusRoute";
 
 export type PickKind = "room" | "building" | "courtyard";
+/** Switchable map layers: bike racks, step-free entrances, car parks. */
+export type Layer = "bike" | "access" | "car";
 export interface SceneView {
   state: CampusState3D;
   floor: number | "all";
@@ -20,6 +23,7 @@ export interface SceneView {
   /** House of the next own lecture, with the label of its pin. */
   next: { buildingId: string; label: string } | null;
   route: CampusRoute | null;
+  layers: Record<Layer, boolean>;
 }
 export interface SceneOptions {
   theme: "light" | "dark" | "oled";
@@ -39,6 +43,7 @@ export interface CampusScene {
 }
 
 const FLOOR = 3.5;
+const ROOF = 4.4;
 const FOV = 35;
 const STATUS_COLOR: Record<RoomStatus, string> = { free: "#22c55e", soon: "#f59e0b", occupied: "#ef4444", mine: "#3b82f6", facility: "#94a3b8", unknown: "#94a3b8" };
 const THEMES = {
@@ -47,18 +52,71 @@ const THEMES = {
   oled: { bg: "#000000", ground: "#07090d", green: "#0f2618", road: "#1f2735", service: "#161c27", path: "#2e2b22", platform: "#2a3242", parking: "#141a25", water: "#12324a", ctx: "#343b4a", grid: "#11151d", crown: ["#245537", "#2d6541"], trunk: "#3a2d22", line: "#ffffff", hemi: 1.4, sun: 1.4 },
 };
 
-/** Green areas of the HWR/BA site plan that OpenStreetMap lacks, with the number of trees drawn in them. */
-const GREENS: Array<{ p: XZ[]; n: number; fill: boolean }> = [
-  { p: [[-90, -136], [-66, -104], [-54, -76], [-54, -16], [-64, 44], [-80, 88], [-93, 88], [-93, -60]], n: 26, fill: true },
-  { p: [[-46, 113], [0, 99], [46, 91], [86, 77], [200, 55], [345, 31], [345, 196], [-58, 196], [-48, 130]], n: 230, fill: true },
-  { p: [[-60, -168], [60, -178], [190, -186], [262, -190], [262, -166], [60, -150], [-50, -140]], n: 80, fill: false },
-  { p: [[26, 26], [72, 26], [72, 66], [26, 78]], n: 12, fill: false },
-  { p: [[262, -100], [330, -96], [340, -66], [325, 20], [318, 20], [318, -58], [262, -72]], n: 46, fill: true },
-  { p: [[126, 0], [176, 0], [176, 30], [126, 30]], n: 10, fill: true },
-];
+interface SiteView {
+  /** Corners of the start view. */
+  home: [XZ, XZ];
+  /** Green areas missing in OpenStreetMap (fill) and evenly planted ones, with their number of trees. */
+  greens: Array<{ p: XZ[]; n: number; fill: boolean }>;
+  /** Names on the ground; the third entry marks green areas. */
+  names: Array<[XZ, string, 1?]>;
+  /** Where the stop pins stand (the stops themselves are off the map). */
+  pins: Record<string, XZ>;
+  parking: Array<[XZ, string]>;
+  /** Heading of steps and bike racks, radians. */
+  rot: number;
+}
+const VIEWS: Record<CampusId, SiteView> = {
+  lichtenberg: {
+    home: [[-112, -160], [272, 150]],
+    greens: [
+      { p: [[-90, -136], [-66, -104], [-54, -76], [-54, -16], [-64, 44], [-80, 88], [-93, 88], [-93, -60]], n: 26, fill: true },
+      { p: [[-46, 113], [0, 99], [46, 91], [86, 77], [200, 55], [345, 31], [345, 196], [-58, 196], [-48, 130]], n: 230, fill: true },
+      { p: [[-60, -168], [60, -178], [190, -186], [262, -190], [262, -166], [60, -150], [-50, -140]], n: 80, fill: false },
+      { p: [[26, 26], [72, 26], [72, 66], [26, 78]], n: 12, fill: false },
+      { p: [[262, -100], [330, -96], [340, -66], [325, 20], [318, 20], [318, -58], [262, -72]], n: 46, fill: true },
+      { p: [[126, 0], [176, 0], [176, 30], [126, 30]], n: 10, fill: true },
+    ],
+    names: [
+      [[70, -172], "Alt-Friedrichsfelde · Bus 108 · 194 · N5"],
+      [[318, -120], "Gensinger Straße · Bus 192 · 194"],
+      [[-128, 124], "Alfred-Kowalke-Straße"],
+      [[130, 140], "Tierpark Berlin", 1],
+      [[49, 58], "Grüner Hof", 1],
+      [[-16, -190], "Neue Fuß-/Radbrücke (Planung)"],
+    ],
+    pins: { gensinger: [281, -120], af60: [-65, -176], tierpark: [-150, 132], u5: [-182, 160], sost: [-110, -226] },
+    parking: [[[155, -132], ""], [[155, -111], ""]],
+    rot: 0,
+  },
+  schoeneberg: {
+    home: [[-186, -112], [212, 118]],
+    greens: [
+      { p: [[13, 330], [13, 297], [93, 247], [160, 223], [240, 190], [313, 163], [350, 110], [460, 107], [460, 243], [353, 257], [220, 330]], n: 170, fill: false },
+      { p: [[-97, 117], [0, 210], [0, 290], [-97, 330]], n: 46, fill: false },
+      { p: [[-400, 187], [-253, 330], [-400, 330]], n: 34, fill: false },
+    ],
+    names: [
+      [[186, -84], "Badensche Straße"],
+      [[9, 62], "Kufsteiner Straße"],
+      [[110, 44], "Meraner Straße"],
+      [[-108, -30], "Babelsberger Straße"],
+      [[52, 31], "Ehrwalder Straße"],
+      [[186, -18], "Am Mühlenberg"],
+      [[302, -30], "Innsbrucker Straße"],
+      [[-150, 101], "Waghäuseler Straße"],
+      [[150, 226], "Rudolph-Wilde-Park", 1],
+      [[-52, 190], "Volkspark Wilmersdorf", 1],
+      [[-28, 34], "Kleingärten", 1],
+    ],
+    pins: { bayer: [126, -132], rathaus: [196, 34], berliner: [-172, -124], kufstein: [-20, -106] },
+    parking: [[[74, -8], "13"], [[90, -8], "19"]],
+    rot: -0.08,
+  },
+};
 
-const WHEELCHAIR =
-  '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="4" r="1"/><path d="m18 19 1-7-6 1"/><path d="m5 8 3-3 5.5 3-2.36 3.5"/><path d="M4.24 14.5a5 5 0 0 0 6.88 6"/><path d="M13.76 17.5a5 5 0 0 0-6.88-6"/></svg>';
+const ICON = (d: string) => `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const BIKE = ICON('<circle cx="18.5" cy="17.5" r="3.5"/><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="15" cy="5" r="1"/><path d="M12 17.5V14l-3-3 4-3 2 3h2"/>');
+const WHEELCHAIR = ICON('<circle cx="16" cy="4" r="1"/><path d="m18 19 1-7-6 1"/><path d="m5 8 3-3 5.5 3-2.36 3.5"/><path d="M4.24 14.5a5 5 0 0 0 6.88 6"/><path d="M13.76 17.5a5 5 0 0 0-6.88-6"/>');
 
 const shapeOf = (p: XZ[]) => new Shape(p.map(([x, z]) => new Vector2(x, -z)));
 const flat = (p: XZ[], y: number) => new ShapeGeometry(shapeOf(p)).rotateX(-Math.PI / 2).translate(0, y, 0);
@@ -99,6 +157,23 @@ function ribbon(pts: XZ[], width: number, y: number): BufferGeometry {
   return g;
 }
 
+/** Hipped roof between the eaves `p` and the smaller outline `t`, which has the same number of corners. */
+function hip(p: XZ[], t: XZ[], y: number, h: number): BufferGeometry {
+  const pos = p.flatMap((a, i) => {
+    const k = (i + 1) % p.length;
+    const [b, c, d] = [p[k], t[k], t[i]];
+    return [a[0], y, a[1], b[0], y, b[1], c[0], y + h, c[1], a[0], y, a[1], c[0], y + h, c[1], d[0], y + h, d[1]];
+  });
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array(pos), 3));
+  const top = flat(t, y + h).toNonIndexed();
+  top.deleteAttribute("uv");
+  top.deleteAttribute("normal");
+  const out = mergeGeometries([g, top]);
+  out.computeVertexNormals();
+  return out;
+}
+
 /** Points every `step` metres with their heading. */
 function along(pts: XZ[], step: number, offset = 0): Array<{ p: XZ; a: number }> {
   const out: Array<{ p: XZ; a: number }> = [];
@@ -121,12 +196,16 @@ interface Label {
   prio: number;
   w: number;
   h: number;
+  layer?: Layer;
 }
 
-export function createCampusScene(host: HTMLElement, campus: string, o: SceneOptions): CampusScene {
+export function createCampusScene(host: HTMLElement, campus: CampusId, o: SceneOptions): CampusScene {
   if (!document.createElement("canvas").getContext("webgl2")) throw new Error("WebGL 2 nicht verfügbar");
   const T = THEMES[o.theme];
-  const real = campus === "lichtenberg";
+  const { geo: GEO, adj, nodes, walks } = SITES[campus];
+  const SITE = VIEWS[campus];
+  const HOME = SITE.home;
+  const mid: XZ = [(HOME[0][0] + HOME[1][0]) / 2, (HOME[0][1] + HOME[1][1]) / 2];
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: "low-power" });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -146,8 +225,8 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
   const camera = new PerspectiveCamera(FOV, 1, 5, 6000);
   scene.add(new HemisphereLight("#ffffff", o.theme === "light" ? "#b9b6a8" : "#1b2233", T.hemi));
   const sun = new DirectionalLight("#fffaf3", T.sun);
-  sun.position.set(-180, 300, 190);
-  sun.target.position.set(80, 0, 0);
+  sun.position.set(mid[0] - 260, 300, mid[1] + 195);
+  sun.target.position.set(mid[0], 0, mid[1]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -330, right: 330, top: 300, bottom: -300, near: 50, far: 900 });
@@ -185,86 +264,119 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     return l;
   };
   const STREET = "text-[10px] font-semibold text-slate-600 dark:text-slate-300";
+  const SIGN = (bg: string) => `flex h-4.5 min-w-4.5 items-center justify-center rounded px-0.5 text-[10px] font-bold text-white shadow ${bg}`;
   const PIN = "rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-semibold text-slate-800 shadow dark:bg-neutral-900/95 dark:text-neutral-100";
 
   const treesAt: Array<{ p: XZ; s: number }> = [];
-  if (real) {
-    addFlat(GREENS.filter((g) => g.fill).map((g) => flat(g.p, 0.1)).concat(GEO.areas.filter((a) => a[0] === "g").map((a) => flat(pairs(a[1]), 0.16))), T.green);
-    addFlat(GEO.areas.filter((a) => a[0] === "w").map((a) => flat(pairs(a[1]), 0.24)), T.water);
-    addFlat(GEO.areas.filter((a) => a[0] === "p").map((a) => flat(pairs(a[1]), 0.24)), T.parking);
-    ([[2, T.path, 0.32], [1, T.service, 0.4], [0, T.road, 0.48], [3, T.platform, 0.56]] as const).forEach(([kind, color, y]) => addFlat(GEO.streets.filter((s) => s[0] === kind).map((s) => ribbon(pairs(s[2]), s[1], y)), color));
+  addFlat(SITE.greens.filter((g) => g.fill).map((g) => flat(g.p, 0.1)).concat(GEO.areas.filter((a) => a[0] === "g").map((a) => flat(pairs(a[1]), 0.16))), T.green);
+  addFlat(GEO.areas.filter((a) => a[0] === "w").map((a) => flat(pairs(a[1]), 0.24)), T.water);
+  addFlat(GEO.areas.filter((a) => a[0] === "p").map((a) => flat(pairs(a[1]), 0.24)), T.parking);
+  addFlat(GEO.areas.filter((a) => a[0] === "k").map((a) => flat(pairs(a[1]), 0.12)), T.service);
+  ([[2, T.path, 0.32], [1, T.service, 0.4], [0, T.road, 0.48], [3, T.platform, 0.56]] as const).forEach(([kind, color, y]) => addFlat(GEO.streets.filter((s) => s[0] === kind).map((s) => ribbon(pairs(s[2]), s[1], y)), color));
 
-    // Real trees plus evenly scattered ones in the green belts; never on roads or in houses.
-    const solid = [...Object.values(GEO.hwr).flat(), ...GEO.ctx].map((b) => b.p);
-    const paved = GEO.areas.filter((a) => a[0] !== "g").map((a) => pairs(a[1]));
-    const lines = GEO.streets.map((s) => ({ p: pairs(s[2]), w: s[1] / 2 + 2.5 }));
-    let seed = 7;
-    const rnd = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-    pairs(GEO.trees).forEach((p) => treesAt.push({ p, s: 0.8 + rnd() * 0.5 }));
-    for (const g of GREENS) {
-      const xs = g.p.map((p) => p[0]);
-      const zs = g.p.map((p) => p[1]);
-      const [x0, z0, dx, dz] = [Math.min(...xs), Math.min(...zs), Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
-      for (let tries = 0, n = 0; n < g.n && tries < g.n * 8; tries++) {
-        const p: XZ = [x0 + rnd() * dx, z0 + rnd() * dz];
-        if (!inside(p, g.p) || paved.some((a) => inside(p, a)) || solid.some((b) => inside(p, b) || b.some((c, i) => segDist(p, c, b[(i + 1) % b.length]) < 3.5))) continue;
-        if (lines.some((l) => l.p.some((c, i) => i > 0 && segDist(p, l.p[i - 1], c) < l.w)) || treesAt.some((t) => Math.hypot(t.p[0] - p[0], t.p[1] - p[1]) < 5)) continue;
-        treesAt.push({ p, s: 0.75 + rnd() * 0.75 });
-        n++;
-      }
+  // Real trees plus evenly scattered ones in the green belts; never on roads or in houses.
+  const solid = [...Object.values(GEO.hwr).flat(), ...GEO.ctx].map((b) => b.p);
+  const paved = GEO.areas.filter((a) => a[0] !== "g").map((a) => pairs(a[1]));
+  const lines = GEO.streets.map((s) => ({ p: pairs(s[2]), w: s[1] / 2 + 2.5 }));
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  pairs(GEO.trees).forEach((p) => treesAt.push({ p, s: 0.8 + rnd() * 0.5 }));
+  for (const g of SITE.greens) {
+    const xs = g.p.map((p) => p[0]);
+    const zs = g.p.map((p) => p[1]);
+    const [x0, z0, dx, dz] = [Math.min(...xs), Math.min(...zs), Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)];
+    for (let tries = 0, n = 0; n < g.n && tries < g.n * 8; tries++) {
+      const p: XZ = [x0 + rnd() * dx, z0 + rnd() * dz];
+      if (!inside(p, g.p) || paved.some((a) => inside(p, a)) || solid.some((b) => inside(p, b) || b.some((c, i) => segDist(p, c, b[(i + 1) % b.length]) < 3.5))) continue;
+      if (lines.some((l) => l.p.some((c, i) => i > 0 && segDist(p, l.p[i - 1], c) < l.w)) || treesAt.some((t) => Math.hypot(t.p[0] - p[0], t.p[1] - p[1]) < 5)) continue;
+      treesAt.push({ p, s: 0.75 + rnd() * 0.75 });
+      n++;
     }
-
-    // Surroundings: muted grey, no labels.
-    const ctx = new Mesh(mergeGeometries(GEO.ctx.map((c) => block(c.p, 0, (c.r ? 1.4 : c.l) * FLOOR))), lambert(T.ctx, { transparent: true, opacity: 0.78 }));
-    ctx.castShadow = ctx.receiveShadow = true;
-    scene.add(ctx);
-
-    // Planned foot/cycle bridge over Alt-Friedrichsfelde: deck, ramps, piers.
-    const bridge: BufferGeometry[] = [new BoxGeometry(4, 0.6, 84).translate(-16.4, 5.3, -162)];
-    for (const [z, s] of [[-109, 1], [-215, -1]] as const) bridge.push(new BoxGeometry(4, 0.6, 22.6).rotateX(s * 0.24).translate(-16.4, 2.6, z));
-    for (const z of [-200, -176, -148, -124]) bridge.push(new BoxGeometry(1.2, 5, 1.2).translate(-16.4, 2.5, z));
-    const bm = new Mesh(mergeGeometries(bridge), lambert(T.ctx));
-    bm.castShadow = true;
-    scene.add(bm);
-
-    // Dotted main walkways as on the HWR plan.
-    const seen = new Set<string>();
-    const dashes = MAIN_WALKS.flatMap(([a, b]) => {
-      const pts = campusRoute(a, b)?.points ?? [];
-      return pts.slice(1).flatMap((q, i) => {
-        const key = [pts[i].join(), q.join()].sort().join("|");
-        if (seen.has(key)) return [];
-        seen.add(key);
-        return along([pts[i], q], 4.6, 1.2);
-      });
-    });
-    const dash = new InstancedMesh(new BoxGeometry(1.1, 0.2, 2.4), new MeshBasicMaterial({ color: o.accent }), dashes.length);
-    dashes.forEach((d, i) => dash.setMatrixAt(i, place(new Matrix4(), d.p[0], 0.75, d.p[1], d.a)));
-    scene.add(dash);
-
-    // Entrances: marker on the ground, wheelchair sign at step-free ones.
-    const nodes = pairs(GEO.nodes);
-    const ent = new InstancedMesh(new CylinderGeometry(1.5, 1.5, 0.5, 16), lambert("#ffffff"), GEO.ent.length);
-    GEO.ent.forEach(([house, n, access, name], i) => {
-      const [x, z] = nodes[n];
-      ent.setMatrixAt(i, place(new Matrix4(), x, 0.7, z));
-      if (access === 1) addLabel([x, 3, z], 60 + i, "flex h-4.5 w-4.5 items-center justify-center rounded bg-blue-600 text-white shadow", `${WHEELCHAIR}<span class="sr-only">Haus ${house}: stufenloser Eingang ${name}</span>`);
-    });
-    scene.add(ent);
-
-    addLabel([70, 1, -172], 40, STREET, "Alt-Friedrichsfelde · Bus 108 · 194 · N5");
-    addLabel([318, 1, -120], 41, STREET, "Gensinger Straße · Bus 192 · 194");
-    addLabel([-128, 1, 124], 42, STREET, "Alfred-Kowalke-Straße");
-    addLabel([130, 1, 140], 44, `${STREET} !text-green-800 dark:!text-green-300`, "Tierpark Berlin");
-    addLabel([49, 1, 58], 45, `${STREET} !text-green-800 dark:!text-green-300`, "Grüner Hof");
-    addLabel([-16, 8, -190], 50, STREET, "Neue Fuß-/Radbrücke (Planung)");
-    for (const [x, z] of [[155, -132], [155, -111]]) addLabel([x, 1, z], 30, "flex h-4.5 w-4.5 items-center justify-center rounded bg-sky-700 text-[11px] font-bold text-white shadow", 'P<span class="sr-only">arkplatz</span>');
-    const pinAt: Record<string, XZ> = { gensinger: [281, -120], af60: [-65, -176], tierpark: [-150, 132], u5: [-182, 160], sost: [-110, -226] };
-    GEO.stops.forEach(([id, name, , min, lines2], i) => addLabel([pinAt[id][0], 2, pinAt[id][1]], 20 + i, PIN, `<b class="text-green-700 dark:text-green-400">H</b> ${name}${min ? ` · ${min} min` : ""}<span class="sr-only"> (${lines2})</span>`));
   }
+
+  // Surroundings: muted grey, no labels.
+  const ctx = new Mesh(mergeGeometries(GEO.ctx.map((c) => block(c.p, 0, (c.r ? 1.4 : c.l) * FLOOR))), lambert(T.ctx, { transparent: true, opacity: 0.78 }));
+  ctx.castShadow = ctx.receiveShadow = true;
+  scene.add(ctx);
+
+  const decor: BufferGeometry[] = [];
+  if (campus === "lichtenberg") {
+    // Planned foot/cycle bridge over Alt-Friedrichsfelde: deck, ramps, piers.
+    decor.push(new BoxGeometry(4, 0.6, 84).translate(-16.4, 5.3, -162));
+    for (const [z, k] of [[-109, 1], [-215, -1]] as const) decor.push(new BoxGeometry(4, 0.6, 22.6).rotateX(k * 0.24).translate(-16.4, 2.6, z));
+    for (const z of [-200, -176, -148, -124]) decor.push(new BoxGeometry(1.2, 5, 1.2).translate(-16.4, 2.5, z));
+  } else {
+    // Portal of Haus A: steps under the open corner at Badensche Straße.
+    for (const k of [0, 1, 2]) decor.push(new BoxGeometry(6.6 - k * 1.6, 0.35, 8.4 - k * 1.6).rotateY(SITE.rot).translate(133.3 + k * 0.6, 0.35 * k + 0.4, -74.6 + k * 0.6));
+  }
+  const dm = new Mesh(mergeGeometries(decor), lambert(T.platform));
+  dm.castShadow = dm.receiveShadow = true;
+  scene.add(dm);
+
+  // Dotted main walkways as on the HWR plan.
+  const seen = new Set<string>();
+  const dashes = walks.flatMap(([a, b]) => {
+    const pts = campusRoute(a, b, false, campus)?.points ?? [];
+    return pts.slice(1).flatMap((q, i) => {
+      const key = [pts[i].join(), q.join()].sort().join("|");
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return along([pts[i], q], 4.6, 1.2);
+    });
+  });
+  const dash = new InstancedMesh(new BoxGeometry(1.1, 0.2, 2.4), new MeshBasicMaterial({ color: o.accent }), dashes.length);
+  dashes.forEach((d, i) => dash.setMatrixAt(i, place(new Matrix4(), d.p[0], 0.75, d.p[1], d.a)));
+  scene.add(dash);
+
+  // Entrances: arrow towards the door (disc where several paths meet), wheelchair sign at step-free ones.
+  const head = GEO.ent.map(([, n]): XZ | null => {
+    if (adj[n].length !== 1) return null;
+    const e = GEO.edges[adj[n][0].edge];
+    const bends = pairs(e[4] ?? []);
+    return (e[0] === n ? bends[0] : bends.at(-1)) ?? nodes[adj[n][0].to];
+  });
+  const arrow = new InstancedMesh(new CylinderGeometry(2, 2, 0.5, 3), new MeshBasicMaterial({ color: o.accent }), head.length);
+  const disc = new InstancedMesh(new CylinderGeometry(1.5, 1.5, 0.5, 16), lambert("#ffffff"), head.length);
+  GEO.ent.forEach(([house, n, access, name], i) => {
+    const [x, z] = nodes[n];
+    const a = head[i] ? Math.atan2(x - head[i]![0], z - head[i]![1]) : 0;
+    const back = head[i] ? 2.4 : 0;
+    const [px, pz] = [x - Math.sin(a) * back, z - Math.cos(a) * back];
+    arrow.setMatrixAt(i, place(new Matrix4(), px, 0.95, pz, a, head[i] ? 1 : 0));
+    disc.setMatrixAt(i, place(new Matrix4(), px, 0.7, pz, 0, head[i] ? 0 : 1));
+    if (access === 1) addLabel([px, 3, pz], 14 + i, SIGN("bg-blue-600"), `${WHEELCHAIR}<span class="sr-only">Haus ${house}: stufenloser Eingang ${name}</span>`).layer = "access";
+  });
+  scene.add(arrow, disc);
+
+  // Bike racks and car parks.
+  const layerGroups = { bike: new Group(), car: new Group() };
+  const racks = GEO.bikes.flatMap(([x, z, cap]) => {
+    const n = Math.min(14, Math.ceil(cap / 2));
+    return Array.from({ length: n }, (_, i) => turn({ x, z, rot: (-SITE.rot * 180) / Math.PI }, (i - (n - 1) / 2) * 0.9, 0));
+  });
+  const rack = new InstancedMesh(new BoxGeometry(0.16, 1, 1.7), lambert("#0ea5e9"), racks.length);
+  racks.forEach(([x, z], i) => rack.setMatrixAt(i, place(new Matrix4(), x, 0.8, z, SITE.rot)));
+  layerGroups.bike.add(rack);
+  for (const [x, z, cap] of GEO.bikes) addLabel([x, 2.6, z], 40 - Math.min(20, cap / 5), `${SIGN("bg-sky-700")} gap-0.5`, `${BIKE}${cap}<span class="sr-only"> Fahrradplätze</span>`).layer = "bike";
+  const lots: BufferGeometry[] = GEO.areas.filter((a) => a[0] === "p" && SITE.parking.some(([at]) => inside(at, pairs(a[1])))).map((a) => flat(pairs(a[1]), 0.62));
+  const marks: BufferGeometry[] = [];
+  for (const [x1, z1, x2, z2, n, deep] of GEO.cars ?? []) {
+    lots.push(ribbon([[x1, z1], [x2, z2]], deep, 0.62));
+    const a = Math.atan2(x2 - x1, z2 - z1);
+    for (let i = 0; i <= n; i++) marks.push(new BoxGeometry(deep, 0.06, 0.16).rotateY(a).translate(x1 + ((x2 - x1) * i) / n, 0.66, z1 + ((z2 - z1) * i) / n));
+  }
+  if (lots.length) layerGroups.car.add(new Mesh(mergeGeometries(lots.map((g) => (g.deleteAttribute("uv"), g.toNonIndexed()))), new MeshBasicMaterial({ color: "#2563eb", transparent: true, opacity: 0.38, depthWrite: false })));
+  if (marks.length) scene.add(new Mesh(mergeGeometries(marks), new MeshBasicMaterial({ color: "#ffffff" })));
+  for (const [[x, z], n] of SITE.parking) addLabel([x, 1, z], 30, `${SIGN("bg-blue-800")} text-[11px]`, `P${n && ` ${n}`}<span class="sr-only"> Parkplatz</span>`).layer = "car";
+  scene.add(layerGroups.bike, layerGroups.car);
+
+  SITE.names.forEach(([[x, z], text, green], i) => addLabel([x, 1, z], 41 + i, green ? `${STREET} !text-green-800 dark:!text-green-300` : STREET, text));
+  GEO.stops.forEach(([id, name, , min, lines2], i) =>
+    addLabel([SITE.pins[id][0], 2, SITE.pins[id][1]], 6 + i, PIN, `${/^U/.test(name) ? '<b class="rounded-sm bg-blue-700 px-1 text-white">U</b>' : '<b class="text-green-700 dark:text-green-400">H</b>'} ${name}${min ? ` · ${min} min` : ""}<span class="sr-only"> (${lines2})</span>`),
+  );
 
   // ---------------------------------------------------------------- houses, rooms, labels (dynamic)
   const dyn = new Group();
@@ -300,20 +412,11 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     pickables = [];
     pulse = pinMesh = null;
     const { layout, buildings, rooms } = v.state;
-    const u = layout.unit;
     const cut = v.floor === "all" ? Infinity : v.floor;
 
-    if (!real) {
-      const court = layout.courtyards.map((c) => ({ c, p: rect(c.x * u, c.z * u, c.w * u, c.d * u) }));
-      for (const k of ["garden", "plaza"] as const) {
-        const list = court.filter((x) => x.c.kind === k);
-        if (list.length) dyn.add(shadowed(new Mesh(mergeGeometries(list.map((x) => flat(x.p, 0.2))), lambert(k === "garden" ? T.green : T.parking))));
-      }
-      dyn.add(new Mesh(ribbon([[-120, 78], [120, 78]], 10, 0.4), lambert(T.road)));
-    }
     // Invisible pick areas for courtyards and the car park.
     for (const c of layout.courtyards) {
-      const m = new Mesh(flat(rect(c.x * u, c.z * u, c.w * u, c.d * u), 0.7), new MeshBasicMaterial({ color: o.accent, transparent: true, opacity: v.selected?.id === c.id ? 0.18 : 0, depthWrite: false }));
+      const m = new Mesh(flat(rect(c), 0.7), new MeshBasicMaterial({ color: o.accent, transparent: true, opacity: v.selected?.id === c.id ? 0.18 : 0, depthWrite: false }));
       m.userData = { kind: "courtyard", id: c.id };
       dyn.add(m);
       pickables.push(m);
@@ -321,14 +424,27 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
 
     for (const s of buildings) {
       const b = s.building;
-      const parts: GeoPart[] = real ? GEO.hwr[b.house] : [{ p: rect(b.x * u, b.z * u, b.w * u, b.d * u), l: b.floors }];
+      const parts = GEO.hwr[b.house];
       const sel = v.selected?.id === b.id || (v.selected?.kind === "room" && v.selected.id.startsWith(`${b.id}:`));
       const color = new Color(v.radar ? (s.freeCount > 0 ? "#16a34a" : s.occupiedCount + s.soonCount + s.mineCount > 0 ? "#b45309" : T.ctx) : o.accent);
+      if (b.tint && !v.radar) color.lerp(new Color(b.tint[0]), b.tint[1]);
       if (sel) color.lerp(new Color("#ffffff"), 0.28);
       const gs: BufferGeometry[] = [];
+      const roofs: BufferGeometry[] = [];
       const seg: number[] = [];
       let top = 0;
       for (const p of parts) {
+        if (p.t) {
+          if (v.floor !== "all") continue;
+          const y = p.l * FLOOR;
+          roofs.push(hip(p.p, p.t, y, ROOF));
+          p.t.forEach(([x, z], i) => {
+            const [x2, z2] = p.t![(i + 1) % p.t!.length];
+            seg.push(p.p[i][0], y, p.p[i][1], x, y + ROOF, z, x, y + ROOF, z, x2, y + ROOF, z2);
+          });
+          top = Math.max(top, y + ROOF);
+          continue;
+        }
         const y0 = p.b ? FLOOR : 0;
         const levels = Math.min(p.l, cut);
         const h = Math.max(0.4, levels * FLOOR - y0);
@@ -337,10 +453,10 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
         top = Math.max(top, y0 + h);
         p.p.forEach(([x, z], i) => {
           const [x2, z2] = p.p[(i + 1) % p.p.length];
-          for (let y = y0 + h; y > y0 + 0.5; y -= FLOOR) seg.push(x, y, z, x2, y, z2);
+          for (let y = y0 + h; y > y0 + 0.5; y -= b.brick ? FLOOR / 3 : FLOOR) seg.push(x, y, z, x2, y, z2);
           seg.push(x, y0, z, x, y0 + h, z);
         });
-        if (p.b) for (const t of [0.3, 0.7]) gs.push(new BoxGeometry(0.8, y0, 0.8).translate(p.p[0][0] + (p.p[2][0] - p.p[0][0]) / 2, y0 / 2, p.p[0][1] + (p.p[2][1] - p.p[0][1]) * t));
+        if (p.b) for (const [x, z] of p.c ?? [0.3, 0.7].map((t): XZ => [(p.p[0][0] + p.p[2][0]) / 2, p.p[0][1] + (p.p[2][1] - p.p[0][1]) * t])) gs.push(new BoxGeometry(0.8, y0, 0.8).translate(x, y0 / 2, z));
       }
       const mesh = new Mesh(mergeGeometries(gs.map((g) => (g.index ? g.toNonIndexed() : g))), new MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       mesh.castShadow = mesh.receiveShadow = true;
@@ -349,9 +465,16 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
       lg.setAttribute("position", new BufferAttribute(new Float32Array(seg), 3));
       dyn.add(mesh, new LineSegments(lg, new LineBasicMaterial({ color: T.line, transparent: true, opacity: o.theme === "light" ? 0.42 : 0.26 })));
       pickables.push(mesh);
+      if (roofs.length) {
+        const roof = new Mesh(mergeGeometries(roofs), new MeshLambertMaterial({ color: color.clone().lerp(new Color(o.theme === "light" ? "#ffffff" : "#000000"), 0.16), side: DoubleSide }));
+        roof.castShadow = roof.receiveShadow = true;
+        roof.userData = mesh.userData;
+        dyn.add(roof);
+        pickables.push(roof);
+      }
 
-      const cx = b.x * u;
-      const cz = b.z * u;
+      const cx = b.x;
+      const cz = b.z;
       const free = v.radar && v.state.hasOccupancyData ? `<span class="ml-1 font-semibold opacity-90">${s.freeCount} frei</span>` : "";
       const l = addLabel([cx, top + 5, cz], sel ? 0 : 5, `rounded-md px-1.5 py-0.5 text-[11px] leading-4 font-bold shadow ${sel ? "bg-blue-600 text-white" : "bg-white text-slate-900 dark:bg-neutral-800 dark:text-white"}`, `${b.house}${free}`, () => o.onPick({ kind: "building", id: b.id }));
       l.el.setAttribute("aria-label", b.name);
@@ -375,9 +498,9 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
         list.forEach((r, i) => {
           const sel = v.selected?.id === r.id;
           const y = Math.max(0.4, (v.floor as number) * FLOOR);
-          im.setMatrixAt(i, place(new Matrix4(), r.x * u, y + (sel ? 2 : 1.4), r.z * u, 0, r.w * u, sel ? 4 : 2.8, r.d * u));
+          im.setMatrixAt(i, place(new Matrix4(), r.x, y + (sel ? 2 : 1.4), r.z, (-r.rot * Math.PI) / 180, r.w, sel ? 4 : 2.8, r.d));
           im.setColorAt(i, new Color(STATUS_COLOR[r.status]).lerp(new Color("#ffffff"), sel ? 0.35 : 0));
-          dynLabels.push(addLabel([r.x * u, y + 4.6, r.z * u], sel ? 0 : 10 + (r.status === "free" ? 0 : 2), `rounded px-1 text-[10px] font-semibold ${sel ? "bg-blue-600 text-white" : "bg-white/90 text-slate-900 dark:bg-neutral-900/90 dark:text-white"}`, "", undefined));
+          dynLabels.push(addLabel([r.x, y + 4.6, r.z], sel ? 0 : 10 + (r.status === "free" ? 0 : 2), `rounded px-1 text-[10px] font-semibold ${sel ? "bg-blue-600 text-white" : "bg-white/90 text-slate-900 dark:bg-neutral-900/90 dark:text-white"}`, "", undefined));
           dynLabels.at(-1)!.el.textContent = r.code;
         });
         im.castShadow = true;
@@ -388,8 +511,7 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     }
     renderer.shadowMap.needsUpdate = true;
   }
-  const rect = (x: number, z: number, w: number, d: number): XZ[] => [[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]];
-  const shadowed = (m: Mesh) => ((m.receiveShadow = true), m);
+  const rect = (c: { x: number; z: number; w: number; d: number; rot?: number }): XZ[] => ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([i, k]) => turn(c, (i * c.w) / 2, (k * c.d) / 2));
 
   let routeLabels: Label[] = [];
   function buildRoute(r: CampusRoute | null) {
@@ -410,27 +532,24 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     const [a, b] = [r.points[0], r.points.at(-1)!];
     routeLabels = [addLabel([a[0], 3, a[1]], 2, tag, "Start"), addLabel([b[0], 3, b[1]], 2, tag, `Ziel · ${r.minutes} min`)];
     // Routes from far stops: keep the campus in view, the line runs off towards the stop.
-    const near = r.points.filter((p) => p[0] > -150 && p[0] < 350 && p[1] > -240 && p[1] < 150);
+    const near = r.points.filter((p) => p[0] > HOME[0][0] - 60 && p[0] < HOME[1][0] + 80 && p[1] > HOME[0][1] - 80 && p[1] < HOME[1][1] + 40);
     fit(near.length > 1 ? near : r.points, 190, 90);
   }
 
-  if (real) {
-    const crown = [0, 1].map((k) => treesAt.filter((_, i) => i % 2 === k));
-    crown.forEach((list, k) => {
-      const im = new InstancedMesh(new IcosahedronGeometry(3.1, 1), lambert(T.crown[k], { flatShading: true }), list.length);
-      list.forEach((t, i) => im.setMatrixAt(i, place(new Matrix4(), t.p[0], 5.4 * t.s, t.p[1], i, t.s, t.s * 1.1, t.s)));
-      im.castShadow = true;
-      scene.add(im);
-    });
-    const trunk = new InstancedMesh(new CylinderGeometry(0.35, 0.5, 3.4, 6), lambert(T.trunk), treesAt.length);
-    treesAt.forEach((t, i) => trunk.setMatrixAt(i, place(new Matrix4(), t.p[0], 1.7 * t.s, t.p[1], 0, t.s)));
-    scene.add(trunk);
-  }
+  const crown = [0, 1].map((k) => treesAt.filter((_, i) => i % 2 === k));
+  crown.forEach((list, k) => {
+    const im = new InstancedMesh(new IcosahedronGeometry(3.1, 1), lambert(T.crown[k], { flatShading: true }), list.length);
+    list.forEach((t, i) => im.setMatrixAt(i, place(new Matrix4(), t.p[0], 5.4 * t.s, t.p[1], i, t.s, t.s * 1.1, t.s)));
+    im.castShadow = true;
+    scene.add(im);
+  });
+  const trunk = new InstancedMesh(new CylinderGeometry(0.35, 0.5, 3.4, 6), lambert(T.trunk), treesAt.length);
+  treesAt.forEach((t, i) => trunk.setMatrixAt(i, place(new Matrix4(), t.p[0], 1.7 * t.s, t.p[1], 0, t.s)));
+  scene.add(trunk);
 
   // ---------------------------------------------------------------- camera
-  const cam = { x: 80, z: -5, yaw: 0, pitch: 0.92, dist: 500 };
+  const cam = { x: mid[0], z: mid[1], yaw: 0, pitch: 0.92, dist: 500 };
   const goal = { ...cam };
-  const HOME: XZ[] = real ? [[-112, -160], [272, 150]] : [[-72, -60], [72, 84]];
   function fit(pts: XZ[], minDist = 60, pad = 30) {
     const xs = pts.map((p) => p[0]);
     const zs = pts.map((p) => p[1]);
@@ -454,11 +573,10 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     const id = v.selected!.id.split(":")[0];
     const b = v.state.layout.buildings.find((x) => x.id === id) ?? v.state.layout.courtyards.find((x) => x.id === id);
     if (!b) return;
-    const u = v.state.layout.unit;
-    v3.set(b.x * u, 0, b.z * u).project(camera);
+    v3.set(b.x, 0, b.z).project(camera);
     if (Math.abs(v3.x) < 0.7 && Math.abs(v3.y) < 0.7) return;
-    goal.x = b.x * u;
-    goal.z = b.z * u;
+    goal.x = b.x;
+    goal.z = b.z;
   };
   const zoom = (f: number) => {
     goal.dist = Math.max(70, Math.min(2600, goal.dist * f));
@@ -481,10 +599,17 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
     const fresh = labels.filter((l) => !l.w);
     fresh.forEach((l) => (l.el.style.display = ""));
     fresh.forEach((l) => ([l.w, l.h] = [l.el.offsetWidth || 1, l.el.offsetHeight || 1]));
-    const taken: Array<[number, number, number, number]> = [];
+    // Bottom right belongs to the compass and zoom buttons.
+    const taken: Array<[number, number, number, number]> = [[W - 54, H - 138, W, H]];
     for (const l of labels) {
+      if (l.layer && view && !view.layers[l.layer]) {
+        l.el.style.display = "none";
+        continue;
+      }
       v3.copy(l.at).project(camera);
-      const x = ((v3.x + 1) / 2) * W - l.w / 2;
+      const ax = ((v3.x + 1) / 2) * W;
+      // Wide labels slide inwards at the edge as long as their point is in view.
+      const x = ax < 0 || ax > W ? -l.w : Math.max(4, Math.min(W - l.w - 4, ax - l.w / 2));
       const y = ((1 - v3.y) / 2) * H - l.h;
       const hit = v3.z > 1 || x < 2 || y < 2 || x + l.w > W - 2 || y + l.h > H - 2 || taken.some((t) => x < t[2] + 3 && x + l.w > t[0] - 3 && y < t[3] + 2 && y + l.h > t[1] - 2);
       l.el.style.display = hit ? "none" : "";
@@ -662,6 +787,7 @@ export function createCampusScene(host: HTMLElement, campus: string, o: SceneOpt
       const old = view;
       view = v;
       if (!old || old.state !== v.state || old.floor !== v.floor || old.selected !== v.selected || old.radar !== v.radar || old.next !== v.next) buildHouses(v);
+      for (const k of ["bike", "car"] as const) layerGroups[k].visible = v.layers[k];
       if (old?.route !== v.route && (v.route || old?.route)) {
         buildRoute(v.route);
         if (!v.route) reset();

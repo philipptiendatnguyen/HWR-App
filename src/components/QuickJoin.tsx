@@ -1,7 +1,8 @@
 import { joinMeeting } from "../lib/meeting";
-import { Clock, Mail, MapPin, Video } from "lucide-react";
+import { Clock, Mail, MapPin, Timer, Video } from "lucide-react";
 import { fmtDuration, fmtShortDate, fmtTime } from "../lib/format";
 import type { LectureView, OverrideInfo } from "../core/types";
+import { focusLecture } from "./FocusCountdown";
 import { AccessCodeBadge, meetingLabel, overrideTone } from "./LectureCard";
 import { Badge, Button } from "./ui";
 
@@ -58,6 +59,11 @@ export default function QuickJoin({
             <MapPin className="h-4 w-4" />
             {next.effectiveRoom || "Raum unbekannt"}
           </span>
+        )}
+        {running && (
+          <Button className="bg-black/40 text-white hover:bg-black/55" onClick={() => focusLecture(next)}>
+            <Timer className="h-4 w-4" /> Fokus-Countdown
+          </Button>
         )}
         {o && (
           <button onClick={() => onShowMail(o)}>

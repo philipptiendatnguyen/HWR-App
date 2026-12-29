@@ -107,24 +107,54 @@ export function transitShift(deps: Departure[], cfg: BvgConfig, lectureStart: nu
 
 const fmtHm = (ts: number) => new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
 
-const travelCache = new Map<string, number>();
+export interface TripLeg {
+  /** null = on foot */
+  line: string | null;
+  from: string;
+  to: string;
+  departTs: number;
+  arriveTs: number;
+  delayMin: number;
+  /** Walking distance. */
+  meters: number;
+}
+export interface Trip {
+  departTs: number;
+  arriveTs: number;
+  legs: TripLeg[];
+}
 
-/** Door-to-door ÖPNV time between two stops (VBB journeys), cached per pair; null if unknown. */
-export async function travelMinutes(from: string, to: string, departTs: number): Promise<number | null> {
-  const key = `${from}>${to}`;
-  if (travelCache.has(key)) return travelCache.get(key)!;
-  try {
-    const res = await fetch(`${API}/journeys?from=${from}&to=${to}&results=3&departure=${new Date(departTs * 1000).toISOString()}`, { headers: { accept: "application/json" } });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { journeys?: Array<{ legs: Array<{ departure: string | null; arrival: string | null }> }> };
-    const mins = (data.journeys ?? [])
-      .map((j) => (Date.parse(j.legs[j.legs.length - 1]?.arrival ?? "") - Date.parse(j.legs[0]?.departure ?? "")) / 60_000)
-      .filter((m) => Number.isFinite(m) && m > 0);
-    if (!mins.length) return null;
-    const m = Math.round(Math.min(...mins));
-    travelCache.set(key, m);
-    return m;
-  } catch {
-    return null;
-  }
+/** VBB journeys → trips; cancelled ones and those with a missed connection are dropped. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseTrips(data: any): Trip[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const place = (p: any) => String(p?.name ?? p?.address ?? "").replace(/\s*\(Berlin\)$/, "");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return ((data?.journeys ?? []) as Array<{ legs?: any[] }>)
+    .filter((j) => j.legs?.length && j.legs.every((l) => !l.cancelled && l.reachable !== false))
+    .map((j) => {
+      const legs = j.legs!.map((l): TripLeg => ({
+        line: l.walking ? null : String(l.line?.name ?? "?"),
+        from: place(l.origin),
+        to: place(l.destination),
+        departTs: secs(l.departure) ?? secs(l.plannedDeparture) ?? 0,
+        arriveTs: secs(l.arrival) ?? secs(l.plannedArrival) ?? 0,
+        delayMin: Math.round((Number(l.departureDelay) || 0) / 60),
+        meters: Number(l.distance) || 0,
+      }));
+      return { departTs: legs[0].departTs, arriveTs: legs.at(-1)!.arriveTs, legs };
+    })
+    .filter((t) => t.departTs > 0 && t.arriveTs > t.departTs);
+}
+
+export interface TripPlace {
+  name: string;
+  at: [number, number];
+}
+
+/** Door-to-door connections (VBB journeys) including the walks at both ends. */
+export async function trips(from: TripPlace, to: TripPlace, when: { departure: number } | { arrival: number }): Promise<Trip[]> {
+  const [mode, ts] = Object.entries(when)[0] as [string, number];
+  const point = (k: string, p: TripPlace) => ({ [`${k}.latitude`]: p.at[0], [`${k}.longitude`]: p.at[1], [`${k}.address`]: p.name });
+  return parseTrips(await get("/journeys", { ...point("from", from), ...point("to", to), [mode]: new Date(ts * 1000).toISOString(), results: 4, stopovers: "false", remarks: "false", language: "de" }));
 }

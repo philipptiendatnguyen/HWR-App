@@ -1,7 +1,7 @@
 import { AlertTriangle, BellOff, BookOpen, CalendarClock, Coffee, FileText, FolderOpen, Lock, Navigation, NotebookPen, Pencil, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { travelMinutes } from "../core/bvg";
-import { attendanceStats, CAMPUSES, campusChanges, courseFor, freeGaps, mapsLinks, roomInfo, type Presence } from "../core/campus";
+import { attendanceStats, CAMPUSES, courseFor, freeGaps, mapsLinks, roomInfo, type Presence } from "../core/campus";
+import { commutes, planCommute } from "../core/commute";
 import { deadlinesOn, parseDual } from "../core/dualStudy";
 import { parseJsonMap } from "../core/lectureEdits";
 import { inLiveWindow } from "../core/liveLinks";
@@ -205,19 +205,23 @@ export function RoomButton({ room, children }: { room: string; children: ReactNo
 /** Campus of the last on-site lecture before a gap. */
 const campusBefore = (day: LectureView[], ts: number) => roomInfo([...day].reverse().find((l) => l.endTs <= ts && !l.effectiveCancelled)?.effectiveRoom ?? "").campus;
 
-/** A6 + A7: campus change warnings (VBB travel time) and free gaps with study/task suggestions. */
+/** A6 + A7: campus change warnings (VBB, door to door) and free gaps with study/task suggestions. */
 export function DayHints({ day }: { day: LectureView[] }) {
   const { settings, tasks } = useData();
-  const changes = useMemo(() => campusChanges(day), [day]);
+  const changes = useMemo(() => commutes(day), [day]);
   const gaps = useMemo(() => freeGaps(day), [day]);
   const [pick, setPick] = useState<DragSource | null>(null);
   const blocks = useMemo(() => parseBlocks(settings.time_blocks), [settings.time_blocks]);
-  const [travel, setTravel] = useState<Record<string, number | null>>({});
+  const [travel, setTravel] = useState<Record<string, number>>({});
   useEffect(() => {
     let alive = true;
+    const now = Date.now() / 1000;
     for (const c of changes) {
-      const key = `${c.from.uid}>${c.to.uid}`;
-      void travelMinutes(CAMPUSES[c.a].stopId, CAMPUSES[c.b].stopId, c.from.endTs).then((m) => alive && setTravel((t) => ({ ...t, [key]: m })));
+      if (c.to.startTs < now) continue;
+      planCommute(c, now).then(
+        (p) => alive && p && setTravel((t) => ({ ...t, [`${c.from.uid}>${c.to.uid}`]: Math.round((p.trip.arriveTs - p.trip.departTs) / 60) })),
+        () => undefined,
+      );
     }
     return () => {
       alive = false;
@@ -234,13 +238,14 @@ export function DayHints({ day }: { day: LectureView[] }) {
     <div className="mb-2 space-y-1.5">
       <SlotPicker session={pick} fromDay={dayKey} onClose={() => setPick(null)} />
       {changes.map((c) => {
-        const t = travel[`${c.from.uid}>${c.to.uid}`] ?? (c.a === c.b ? 0 : 45);
-        const tight = c.gapMin < t;
+        const t = travel[`${c.from.uid}>${c.to.uid}`];
+        const gapMin = Math.round((c.to.startTs - c.from.endTs) / 60);
+        const tight = gapMin < (t ?? 60);
         return (
           <div key={c.from.uid + c.to.uid} className={cx("flex items-center gap-2 rounded-xl px-3 py-2 text-xs", tight ? "bg-red-600/10 text-red-700 dark:text-red-300" : "bg-amber-400/10 text-amber-800 dark:text-amber-300")}>
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>
-              {fmtTime(c.from.endTs)} Standortwechsel {CAMPUSES[c.a].name.replace("Campus ", "")} → {CAMPUSES[c.b].name.replace("Campus ", "")}: {c.gapMin} min Pause, ÖPNV ca. {t} min
+              {fmtTime(c.from.endTs)} Standortwechsel {CAMPUSES[c.a].name.replace("Campus ", "")} → {CAMPUSES[c.b].name.replace("Campus ", "")}: {gapMin} min Pause, {t ? `Tür zu Tür ca. ${t} min` : "Fahrzeit meist rund eine Stunde"}
               {tight && " – das wird knapp!"}
             </span>
           </div>

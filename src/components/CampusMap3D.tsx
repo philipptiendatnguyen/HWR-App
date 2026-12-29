@@ -1,4 +1,4 @@
-import { Accessibility, ArrowLeftRight, Building2, Clock, DoorOpen, Footprints, Loader2, MapPin, Navigation, Navigation2, Printer, Radar, RefreshCw, Search, Trees, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Accessibility, ArrowLeftRight, Bike, Building2, Clock, DoorOpen, Footprints, Loader2, MapPin, Navigation, Navigation2, Printer, Radar, RefreshCw, Search, SquareParking, TrainFront, Trees, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CAMPUSES, mapsLinks, roomInfo, type CampusId } from "../core/campus";
 import { hm } from "../core/lectureEdits";
@@ -14,12 +14,13 @@ import {
   type Room3D,
   type RoomStatus,
 } from "../lib/campus3d";
-import { campusRoute, GEO, PLACES } from "../lib/campusRoute";
-import type { CampusScene } from "../lib/campusScene";
+import { campusRoute, SITES } from "../lib/campusRoute";
+import type { CampusScene, Layer } from "../lib/campusScene";
 import { fmtDateTime } from "../lib/format";
 import { openUrl } from "../lib/open";
 import { IS_IOS, reducedMotion, useNow, useThemeKey } from "../lib/platform";
 import { useData } from "../lib/store";
+import { CommutePanel } from "./CommuteCard";
 import { Badge, Button, Card, Segmented, cx, inputClass } from "./ui";
 
 type Selection =
@@ -38,6 +39,20 @@ const STATUS_META: Record<RoomStatus, { label: string; tone: "green" | "amber" |
   facility: { label: "Einrichtung", tone: "slate", fill: "#64748b", top: "#94a3b8" },
   unknown: { label: "Keine VVZ-Daten", tone: "slate", fill: "#64748b", top: "#94a3b8" },
 };
+
+const CHIP = (on: boolean) => cx("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium", on ? "bg-blue-600 text-white" : "bg-slate-900/5 text-slate-700 dark:bg-white/10 dark:text-neutral-200");
+/** Suggested start and destination of the walking route. */
+const WALK: Record<CampusId, [string, string]> = { lichtenberg: ["s:u5", "h:6B"], schoeneberg: ["s:bayer", "h:B"] };
+const LAYERS: Array<[Layer, string, typeof Bike]> = [["bike", "Fahrrad", Bike], ["access", "Barrierefrei", Accessibility], ["car", "Parken", SquareParking]];
+const LAYER_KEY = "hwr-campus-layers";
+function savedLayers(): Record<Layer, boolean> {
+  const all = { bike: true, access: true, car: true };
+  try {
+    return { ...all, ...(JSON.parse(localStorage.getItem(LAYER_KEY) ?? "{}") as object) };
+  } catch {
+    return all;
+  }
+}
 
 interface CampusMap3DProps {
   campus: CampusId;
@@ -78,8 +93,18 @@ export default function CampusMap3D({
   const [hover, setHover] = useState<{ x: number; y: number; kind: "room" | "building" | "courtyard"; id: string } | null>(null);
   const [radar, setRadar] = useState(false);
   const [routing, setRouting] = useState(false);
-  const [from, setFrom] = useState("s:u5");
-  const [to, setTo] = useState("h:6B");
+  const [commuting, setCommuting] = useState(false);
+  const [layers, setLayers] = useState(savedLayers);
+  const [from, setFrom] = useState(WALK[campus][0]);
+  const [to, setTo] = useState(WALK[campus][1]);
+  const site = SITES[campus];
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYER_KEY, JSON.stringify(layers));
+    } catch {
+      /* storage blocked: applies until reload */
+    }
+  }, [layers]);
   const [stepFree, setStepFree] = useState(false);
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [ready, setReady] = useState(0);
@@ -101,6 +126,7 @@ export default function CampusMap3D({
     setSelectedFloor("all");
     setSelection(null);
     setRouting(false);
+    [setFrom, setTo].forEach((set, i) => set(WALK[campus][i]));
   }, [campus]);
 
   // Focus room passed from "Freie Räume" list.
@@ -167,7 +193,7 @@ export default function CampusMap3D({
     return hit ? { buildingId: hit[0], label: `${hm(hit[1].startTs)} · ${roomInfo(hit[1].effectiveRoom).room}` } : null;
   }, [nextByHouse]);
 
-  const route = useMemo(() => (routing && campus === "lichtenberg" ? campusRoute(from, to, stepFree) : null), [routing, campus, from, to, stepFree]);
+  const route = useMemo(() => (routing ? campusRoute(from, to, stepFree, campus) : null), [routing, campus, from, to, stepFree]);
   const accent = settings.accent === "blue" ? "#2563eb" : "#d50c2f";
 
   // three.js is loaded with the first visit of the map.
@@ -198,8 +224,8 @@ export default function CampusMap3D({
   }, [campus, themeKey, accent]);
 
   useEffect(() => {
-    sceneRef.current?.update({ state, floor: selectedFloor, selected: selection, radar, next, route });
-  }, [ready, state, selectedFloor, selection, radar, next, route]);
+    sceneRef.current?.update({ state, floor: selectedFloor, selected: selection, radar, next, route, layers });
+  }, [ready, state, selectedFloor, selection, radar, next, route, layers]);
 
   const selectedRoom: Room3D | null = selection?.kind === "room" ? state.rooms.find((r) => r.id === selection.id) ?? null : null;
   const selectedBuilding: BuildingSummary | null =
@@ -231,10 +257,10 @@ export default function CampusMap3D({
     const id = `h:${house}`;
     if (end === "to") {
       setTo(id);
-      if (from === id) setFrom("s:gensinger");
+      if (from === id) setFrom(WALK[campus][0]);
     } else {
       setFrom(id);
-      if (to === id) setTo(id === "h:1" ? "h:6B" : "h:1");
+      if (to === id) setTo(id === WALK[campus][1] ? site.places.at(-1)!.id : WALK[campus][1]);
     }
     setRouting(true);
   };
@@ -362,14 +388,15 @@ export default function CampusMap3D({
       {/* Radar + route */}
       <Card className="space-y-2.5 p-3 sm:px-4">
         <div className="flex flex-wrap gap-2">
-          <button aria-pressed={radar} onClick={() => (!radar && !cacheTs ? onLoadVvz() : undefined, setRadar((v) => !v))} className={cx("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium", radar ? "bg-blue-600 text-white" : "bg-slate-900/5 text-slate-700 dark:bg-white/10 dark:text-neutral-200")}>
+          <button aria-pressed={radar} onClick={() => (!radar && !cacheTs ? onLoadVvz() : undefined, setRadar((v) => !v))} className={CHIP(radar)}>
             <Radar className="h-3.5 w-3.5" /> Raum-Radar
           </button>
-          {campus === "lichtenberg" && (
-            <button aria-pressed={routing} onClick={() => setRouting((v) => !v)} className={cx("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium", routing ? "bg-blue-600 text-white" : "bg-slate-900/5 text-slate-700 dark:bg-white/10 dark:text-neutral-200")}>
-              <Footprints className="h-3.5 w-3.5" /> Fußweg
-            </button>
-          )}
+          <button aria-pressed={routing} onClick={() => setRouting((v) => !v)} className={CHIP(routing)}>
+            <Footprints className="h-3.5 w-3.5" /> Fußweg
+          </button>
+          <button aria-pressed={commuting} onClick={() => setCommuting((v) => !v)} className={CHIP(commuting)}>
+            <TrainFront className="h-3.5 w-3.5" /> Nach {campus === "lichtenberg" ? "Schöneberg" : "Lichtenberg"}
+          </button>
           {radar && (
             <p className="min-w-0 flex-1 basis-48 self-center text-xs text-slate-500">
               {cacheTs ? `${totalFreeNow} freie Räume laut S.A.M.` : "Freie Räume erscheinen, sobald das S.A.M.-Vorlesungsverzeichnis geladen ist."}
@@ -377,7 +404,21 @@ export default function CampusMap3D({
             </p>
           )}
         </div>
-        {routing && campus === "lichtenberg" && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Ebenen der Karte">
+          <span className="text-xs text-slate-500">Ebenen</span>
+          {LAYERS.map(([k, label, Icon]) => (
+            <button
+              key={k}
+              aria-pressed={layers[k]}
+              className={cx("flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium", layers[k] ? "border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300" : "border-slate-900/15 text-slate-500 dark:border-white/15 dark:text-neutral-400")}
+              onClick={() => setLayers((l) => ({ ...l, [k]: !l[k] }))}
+            >
+              <Icon className="h-3.5 w-3.5" /> {label}
+            </button>
+          ))}
+        </div>
+        {commuting && <CommutePanel key={campus} campus={campus} house={selectedBuilding?.building.house ?? null} />}
+        {routing && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               {([["Start", from, setFrom], ["Ziel", to, setTo]] as const).map(([label, value, set], i) => (
@@ -388,7 +429,7 @@ export default function CampusMap3D({
                     </button>
                   )}
                   <select aria-label={label} className={cx(inputClass, "min-w-0 flex-1 py-1.5 text-xs")} value={value} onChange={(e) => set(e.target.value)}>
-                    {PLACES.map((p) => (
+                    {site.places.map((p) => (
                       <option key={p.id} value={p.id}>
                         {label}: {p.label}
                       </option>
@@ -468,13 +509,9 @@ export default function CampusMap3D({
         )}
         <div className="flex flex-wrap items-center justify-between gap-x-3 px-3 py-1.5 text-[11px] text-slate-500">
           <span>{window.matchMedia("(pointer: coarse)").matches ? "Ein Finger dreht, zwei Finger verschieben und zoomen." : "Ziehen dreht, Umschalt + Ziehen verschiebt, nach einem Klick zoomt das Mausrad."}</span>
-          {campus === "lichtenberg" ? (
-            <button className="hover:underline" onClick={() => void openUrl("https://www.openstreetmap.org/copyright")}>
-              Kartendaten © OpenStreetMap-Mitwirkende
-            </button>
-          ) : (
-            <span>Schematische Darstellung</span>
-          )}
+          <button className="hover:underline" onClick={() => void openUrl("https://www.openstreetmap.org/copyright")}>
+            Kartendaten © OpenStreetMap-Mitwirkende{campus === "schoeneberg" && ", Geoportal Berlin"}
+          </button>
         </div>
       </Card>
 
@@ -617,29 +654,25 @@ export default function CampusMap3D({
                 ? state.rooms.filter((r) => r.buildingId === selectedBuilding.building.id && r.status === "free").slice(0, 6).map((r) => r.code).join(", ") || "keine bekannt"
                 : "erst „VVZ laden“"}
             </div>
-            {campus === "lichtenberg" && (
-              <div className="flex items-start gap-1.5 text-xs text-slate-500">
-                <Accessibility className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                {(() => {
-                  const e = GEO.ent.filter((x) => x[0] === selectedBuilding.building.house && x[2] === 1).map((x) => x[3]);
-                  return e.length ? `Stufenloser Eingang: ${e.join("; ")}` : "Stufenloser Eingang nicht bestätigt";
-                })()}
-              </div>
-            )}
-          </div>
-          {campus === "lichtenberg" && (
-            <div className="flex flex-wrap gap-1.5">
-              <Button className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "to")}>
-                <Footprints className="h-3.5 w-3.5" /> Fußweg hierher
-              </Button>
-              <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "from")}>
-                Von hier starten
-              </Button>
-              <Button variant="ghost" className="px-2.5 py-1 text-xs" aria-label="Auswahl schließen" onClick={() => setSelection(null)}>
-                <X className="h-3.5 w-3.5" /> Schließen
-              </Button>
+            <div className="flex items-start gap-1.5 text-xs text-slate-500">
+              <Accessibility className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {(() => {
+                const e = site.geo.ent.filter((x) => x[0] === selectedBuilding.building.house && x[2] === 1).map((x) => x[3]);
+                return e.length ? `Stufenloser Eingang: ${e.join("; ")}` : "Stufenloser Eingang nicht bestätigt";
+              })()}
             </div>
-          )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <Button className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "to")}>
+              <Footprints className="h-3.5 w-3.5" /> Fußweg hierher
+            </Button>
+            <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={() => routeTo(selectedBuilding.building.house, "from")}>
+              Von hier starten
+            </Button>
+            <Button variant="ghost" className="px-2.5 py-1 text-xs" aria-label="Auswahl schließen" onClick={() => setSelection(null)}>
+              <X className="h-3.5 w-3.5" /> Schließen
+            </Button>
+          </div>
 
           <div className="flex flex-wrap gap-1.5">
             {Array.from({ length: selectedBuilding.building.floors }, (_, fl) => (
